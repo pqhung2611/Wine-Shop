@@ -18,4 +18,30 @@ export const HAS_QUICK_CONTACT = Boolean(ZALO_URL || CONTACT_PHONE);
 export const SLOGAN = "Fire in the HoLe";
 export const FREE_SHIP_NOTE =
   "Free ship hỏa tốc bán kính 3km từ vòng xoay Tam Hiệp";
-export const PROMO_NOTE = "Mua 1 chai bất kỳ tặng 1 ly shot thường";
+
+export const FACEBOOK_PAGES = [
+  { label: "Facebook HoLe The Spirits 1", url: "https://www.facebook.com/profile.php?id=61572024935212" },
+  { label: "Facebook HoLe The Spirits 2", url: "https://www.facebook.com/profile.php?id=61574648536788" },
+];
+
+/** 3 điểm bán, theo thứ tự 3 số điện thoại ở trên. */
+export const STORES = [
+  {
+    name: "Rượu Jagermeister Biên Hòa — HoLe The Spirits",
+    area: "Đường G, Khu phố Bình An, Phường Trấn Biên, Đồng Nai",
+    phone: DEFAULT_PHONES[0],
+    mapsUrl: "https://maps.app.goo.gl/4qvJEk5wNbLEs6546",
+  },
+  {
+    name: "Shop rượu Jagermeister",
+    area: "Khu phố 3, Phường Tam Hiệp, Đồng Nai",
+    phone: DEFAULT_PHONES[1],
+    mapsUrl: "https://maps.app.goo.gl/ASTGxdNzoQaJWmzUA",
+  },
+  {
+    name: "HoLe The Spirits — Amata",
+    area: "Khu phố 5, Phường Tam Hiệp, Đồng Nai",
+    phone: DEFAULT_PHONES[2],
+    mapsUrl: "https://maps.app.goo.gl/9irrLuT7F6Zhrvw26",
+  },
+];

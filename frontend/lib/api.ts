@@ -194,11 +194,11 @@ function sample(
 export const SAMPLE_PRODUCTS: Product[] = [
   {
     id: -1000,
-    name: "Jägermeister",
+    name: "Jagermeister",
     slug: "jagermeister",
     short_description:
-      "56 loại thảo mộc, uống lạnh sâu -18°C. Mua 1 chai bất kỳ tặng 1 ly shot thường.",
-    brand: { name: "Jägermeister" },
+      "56 loại thảo mộc, uống lạnh sâu -18°C.",
+    brand: { name: "Jagermeister" },
     category: { name: "Jagermeister" },
     isSample: true,
     variants: [
@@ -210,32 +210,32 @@ export const SAMPLE_PRODUCTS: Product[] = [
     images: [],
   },
   // Combo
-  sample("Combo 1", "Combo", 420, { description: "1 Jager 700ml + 1 ly rock.", brand: "Jägermeister" }),
-  sample("Combo 2", "Combo", 520, { description: "1 Jager 1000ml + 1 ly rock.", brand: "Jägermeister" }),
-  sample("Combo 3", "Combo", 465, { description: "1 Jager 700ml + 1 vòi đầu hươu.", brand: "Jägermeister" }),
-  sample("Combo 4", "Combo", 565, { description: "1 Jager 1000ml + 1 vòi đầu hươu.", brand: "Jägermeister" }),
-  sample("Combo 5", "Combo", 485, { description: "1 Jager 700ml + 1 vòi đầu hươu + 1 ly rock.", brand: "Jägermeister" }),
-  sample("Combo 6", "Combo", 585, { description: "1 Jager 1000ml + 1 vòi đầu hươu + 1 ly rock.", brand: "Jägermeister" }),
+  sample("Combo 1", "Combo", 420, { description: "1 Jagermeister 700ml + 1 ly rock.", brand: "Jagermeister" }),
+  sample("Combo 2", "Combo", 520, { description: "1 Jagermeister 1000ml + 1 ly rock.", brand: "Jagermeister" }),
+  sample("Combo 3", "Combo", 465, { description: "1 Jagermeister 700ml + 1 vòi đầu hươu.", brand: "Jagermeister" }),
+  sample("Combo 4", "Combo", 565, { description: "1 Jagermeister 1000ml + 1 vòi đầu hươu.", brand: "Jagermeister" }),
+  sample("Combo 5", "Combo", 485, { description: "1 Jagermeister 700ml + 1 vòi đầu hươu + 1 ly rock.", brand: "Jagermeister" }),
+  sample("Combo 6", "Combo", 585, { description: "1 Jagermeister 1000ml + 1 vòi đầu hươu + 1 ly rock.", brand: "Jagermeister" }),
   // Gift Box
-  sample("Gift Box 1", "Gift Box", 730, { description: "1 chai 700ml + 1 chai 20ml + 1 vòi rót đầu hươu + 1 ly shot Jägermeister trắng.", brand: "Jägermeister" }),
-  sample("Gift Box 2", "Gift Box", 620, { description: "1 chai 700ml + 1 vòi rót đầu hươu + 1 ly rock vân kim cương đế xoay.", brand: "Jägermeister" }),
-  sample("Gift Box 3", "Gift Box", 680, { description: "1 chai 700ml + 1 vòi rót đầu hươu + 1 ly shot Jägermeister trắng.", brand: "Jägermeister" }),
-  sample("Gift Box 4", "Gift Box", 605, { description: "1 chai 700ml + 1 chai 20ml + 1 ly rock vân kim cương đế xoay.", brand: "Jägermeister" }),
-  sample("Gift Box 5", "Gift Box", 665, { description: "1 chai 700ml + 1 chai 20ml + 1 ly shot Jägermeister trắng.", brand: "Jägermeister" }),
-  sample("Gift Box 6", "Gift Box", 830, { description: "1 chai 1000ml + 1 chai 20ml + 1 vòi rót đầu hươu + 1 ly shot Jägermeister trắng.", brand: "Jägermeister" }),
-  sample("Gift Box 7", "Gift Box", 720, { description: "1 chai 1000ml + 1 vòi rót đầu hươu + 1 ly rock vân kim cương đế xoay.", brand: "Jägermeister" }),
-  sample("Gift Box 8", "Gift Box", 780, { description: "1 chai 1000ml + 1 vòi rót đầu hươu + 1 ly shot Jägermeister trắng.", brand: "Jägermeister" }),
-  sample("Gift Box 9", "Gift Box", 705, { description: "1 chai 1000ml + 1 chai 20ml + 1 ly rock vân kim cương đế xoay.", brand: "Jägermeister" }),
-  sample("Gift Box 10", "Gift Box", 765, { description: "1 chai 1000ml + 1 chai 20ml + 1 ly shot Jägermeister trắng.", brand: "Jägermeister" }),
+  sample("Gift Box 1", "Gift Box", 730, { description: "1 chai 700ml + 1 chai 20ml + 1 vòi rót đầu hươu + 1 ly shot Jagermeister trắng.", brand: "Jagermeister" }),
+  sample("Gift Box 2", "Gift Box", 620, { description: "1 chai 700ml + 1 vòi rót đầu hươu + 1 ly rock vân kim cương đế xoay.", brand: "Jagermeister" }),
+  sample("Gift Box 3", "Gift Box", 680, { description: "1 chai 700ml + 1 vòi rót đầu hươu + 1 ly shot Jagermeister trắng.", brand: "Jagermeister" }),
+  sample("Gift Box 4", "Gift Box", 605, { description: "1 chai 700ml + 1 chai 20ml + 1 ly rock vân kim cương đế xoay.", brand: "Jagermeister" }),
+  sample("Gift Box 5", "Gift Box", 665, { description: "1 chai 700ml + 1 chai 20ml + 1 ly shot Jagermeister trắng.", brand: "Jagermeister" }),
+  sample("Gift Box 6", "Gift Box", 830, { description: "1 chai 1000ml + 1 chai 20ml + 1 vòi rót đầu hươu + 1 ly shot Jagermeister trắng.", brand: "Jagermeister" }),
+  sample("Gift Box 7", "Gift Box", 720, { description: "1 chai 1000ml + 1 vòi rót đầu hươu + 1 ly rock vân kim cương đế xoay.", brand: "Jagermeister" }),
+  sample("Gift Box 8", "Gift Box", 780, { description: "1 chai 1000ml + 1 vòi rót đầu hươu + 1 ly shot Jagermeister trắng.", brand: "Jagermeister" }),
+  sample("Gift Box 9", "Gift Box", 705, { description: "1 chai 1000ml + 1 chai 20ml + 1 ly rock vân kim cương đế xoay.", brand: "Jagermeister" }),
+  sample("Gift Box 10", "Gift Box", 765, { description: "1 chai 1000ml + 1 chai 20ml + 1 ly shot Jagermeister trắng.", brand: "Jagermeister" }),
   // Special
-  sample("Yego Hunter", "Special", 680, { volume_ml: 700, brand: "Jägermeister" }),
-  sample("Jager CoolPack", "Special", 900, { volume_ml: 350, brand: "Jägermeister" }),
-  sample("Jager Scharf", "Special", 1100, { volume_ml: 700, brand: "Jägermeister" }),
-  sample("Jager Coldbrew", "Special", 1200, { volume_ml: 700, brand: "Jägermeister" }),
-  sample("Jager Spice", "Special", 1300, { volume_ml: 700, brand: "Jägermeister" }),
-  sample("Jager Manifest", "Special", 2300, { volume_ml: 1000, brand: "Jägermeister" }),
+  sample("Yego Hunter", "Special", 680, { volume_ml: 700, brand: "Jagermeister" }),
+  sample("Jagermeister CoolPack", "Special", 900, { volume_ml: 350, brand: "Jagermeister" }),
+  sample("Jagermeister Scharf", "Special", 1100, { volume_ml: 700, brand: "Jagermeister" }),
+  sample("Jagermeister Coldbrew", "Special", 1200, { volume_ml: 700, brand: "Jagermeister" }),
+  sample("Jagermeister Spice", "Special", 1300, { volume_ml: 700, brand: "Jagermeister" }),
+  sample("Jagermeister Manifest", "Special", 2300, { volume_ml: 1000, brand: "Jagermeister" }),
   // Mix
-  sample("Starter Pack", "Mix", 69, { description: "Jager 20ml + Red Bull.", brand: "Jägermeister" }),
+  sample("Starter Pack", "Mix", 69, { description: "Jagermeister 20ml + Red Bull.", brand: "Jagermeister" }),
   sample("Red Bull", "Mix", 15),
   sample("Rượu Baileys", "Mix", 550, { brand: "Baileys" }),
   sample("Rượu Malibu", "Mix", 450, { brand: "Malibu" }),
@@ -243,12 +243,12 @@ export const SAMPLE_PRODUCTS: Product[] = [
   sample("Gin Bombay", "Mix", 450, { brand: "Bombay" }),
   sample("Jack Daniel No7", "Mix", 600, { brand: "Jack Daniel's" }),
   // Accessories
-  sample("Ly shot Jager (trắng)", "Accessories", 100, { brand: "Jägermeister" }),
+  sample("Ly shot Jagermeister (trắng)", "Accessories", 100, { brand: "Jagermeister" }),
   sample("Ly rock vân kim cương đế xoay", "Accessories", 40),
   sample("Vòi rót đầu hươu (vàng, bạc, đen)", "Accessories", 70),
 ];
 
-/** The shop's hero product: the plain Jägermeister bottle (not combo/gift/
+/** The shop's hero product: the plain Jagermeister bottle (not combo/gift/
  * special editions that merely carry the brand), else the first product. */
 export function findMainProduct(products: Product[]): Product | null {
   if (products.length === 0) return null;

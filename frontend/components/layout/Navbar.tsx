@@ -1,8 +1,9 @@
 const LINKS = [
   { href: "#best-seller", label: "Best Seller" },
-  { href: "#menu", label: "Menu" },
+  { href: "#combo", label: "Combo" },
+  { href: "#gift-box", label: "Gift Box" },
   { href: "#nhu-cau", label: "Nhu cầu" },
-  { href: "#san-pham", label: "Sản phẩm khác" },
+  { href: "#ruou-khac", label: "Rượu khác" },
   { href: "#cach-dat", label: "Cách đặt" },
   { href: "#faq", label: "FAQ" },
 ];
@@ -14,7 +15,7 @@ export default function Navbar() {
         <a
           key={l.href}
           href={l.href}
-          className="text-[13px] font-black tracking-wider text-emerald-50/85 uppercase italic transition hover:text-orange-400"
+          className="text-[13px] font-semibold tracking-[0.18em] text-emerald-50/80 uppercase transition hover:text-orange-400"
         >
           {l.label}
         </a>

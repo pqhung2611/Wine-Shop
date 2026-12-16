@@ -21,7 +21,7 @@ export default function AdminLoginPage() {
     let cancelled = false;
     apiFetch("/auth/me/")
       .then(() => {
-        if (!cancelled) router.replace("/admin");
+        if (!cancelled) router.replace(process.env.NEXT_PUBLIC_ADMIN_PATH || "/hole-quan-tri-7f3k");
       })
       .catch(() => {
         /* not signed in — stay on the form */
@@ -44,7 +44,7 @@ export default function AdminLoginPage() {
         method: "POST",
         body: JSON.stringify({ username: username.trim(), password }),
       });
-      router.replace("/admin");
+      router.replace(process.env.NEXT_PUBLIC_ADMIN_PATH || "/hole-quan-tri-7f3k");
     } catch (err) {
       setError(
         err instanceof Error

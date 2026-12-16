@@ -54,11 +54,11 @@ export default function AgeGate() {
       aria-labelledby="age-gate-title"
     >
       <div className="w-full max-w-md rounded-3xl border border-emerald-400/25 bg-[#0b1f13] p-8 text-center shadow-2xl shadow-black/60">
-        <BottlePlaceholder label="Jägermeister" className="mx-auto h-40 w-auto" />
+        <BottlePlaceholder label="Jagermeister" className="mx-auto h-40 w-auto" />
         <p className="mt-4 text-xs font-semibold tracking-[0.35em] text-orange-400 uppercase">
           HoLe The Spirits
         </p>
-        <h2 id="age-gate-title" className="mt-2 text-3xl font-black tracking-tight text-white uppercase italic">
+        <h2 id="age-gate-title" className="mt-2 text-3xl font-extrabold tracking-tight text-white uppercase">
           Bạn đã đủ 18 tuổi?
         </h2>
         {state === "denied" ? (

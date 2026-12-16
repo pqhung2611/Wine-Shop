@@ -15,7 +15,7 @@ export default function Categories({
   const all = ["Tất cả", ...categories];
   return (
     <section id="danh-muc" className="scroll-mt-20 bg-[#04170d]"><div className="mx-auto max-w-7xl px-4 pt-14 sm:px-6 lg:px-8">
-      <h2 className="text-3xl font-black tracking-tight text-white uppercase italic">Danh mục</h2>
+      <h2 className="text-3xl font-extrabold tracking-tight text-white uppercase">Danh mục</h2>
       <p className="mt-1 text-sm text-emerald-100/60">Chọn nhóm hương vị bạn yêu thích.</p>
       <div className="mt-6 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
         {all.map((c) => {

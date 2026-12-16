@@ -13,9 +13,9 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "HoLe The Spirits — Fire in the HoLe | Jägermeister -18°C",
+  title: "HoLe The Spirits — Fire in the HoLe | Jagermeister -18°C",
   description:
-    "Fire in the HoLe — Jägermeister 56 thảo mộc uống lạnh -18°C, mua 1 chai tặng 1 ly shot thường, free ship hỏa tốc 3km từ vòng xoay Tam Hiệp. Hotline 0945.814.050.",
+    "Fire in the HoLe — Jagermeister 56 thảo mộc uống lạnh -18°C, free ship hỏa tốc 3km từ vòng xoay Tam Hiệp. Hotline 0945.814.050.",
 };
 
 export default function RootLayout({

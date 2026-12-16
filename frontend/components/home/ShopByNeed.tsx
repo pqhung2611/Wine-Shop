@@ -33,10 +33,10 @@ export default function ShopByNeed() {
     <section id="nhu-cau" className="scroll-mt-20 bg-[#04170d]">
       <div className="mx-auto max-w-7xl px-4 py-16 sm:px-6 lg:px-8 lg:py-20">
         <Reveal>
-          <p className="text-xs font-black tracking-[0.35em] text-orange-500 uppercase">
+          <p className="text-[11px] font-semibold tracking-[0.42em] text-orange-400 uppercase">
             Mua theo nhu cầu
           </p>
-          <h2 className="mt-3 max-w-2xl text-4xl font-black tracking-tight text-white uppercase italic sm:text-5xl">
+          <h2 className="mt-3 max-w-2xl text-4xl font-extrabold tracking-tight text-white uppercase sm:text-5xl">
             Tối nay bạn uống kiểu gì?
           </h2>
         </Reveal>
@@ -51,7 +51,7 @@ export default function ShopByNeed() {
                 <span className="flex size-13 items-center justify-center rounded-2xl bg-orange-500/15 p-3 text-orange-400 transition group-hover:bg-orange-500 group-hover:text-black">
                   <n.icon className="size-7" aria-hidden />
                 </span>
-                <h3 className="mt-5 text-xl font-black tracking-tight text-white uppercase italic">
+                <h3 className="mt-5 text-xl font-extrabold tracking-tight text-white uppercase">
                   {n.title}
                 </h3>
                 <p className="mt-2 flex-1 text-sm leading-relaxed text-emerald-100/65">{n.desc}</p>

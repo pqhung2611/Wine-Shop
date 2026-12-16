@@ -67,12 +67,12 @@ class PublicCatalogTests(TestCase):
         response = self.client.get("/api/products/?page_size=100")
         self.assertEqual(response.status_code, 200)
         products = response.data["data"]
-        self.assertEqual(response.data["pagination"]["total_records"], 34)
+        self.assertEqual(response.data["pagination"]["total_records"], 33)
         product = next(p for p in products if p["slug"] == "jagermeister")
         self.assertEqual(product["brand_code"], "JAGERMEISTER")
         self.assertEqual(product["category_code"], "JAGERMEISTER")
         skus = {v["sku"] for v in product["variants"]}
-        self.assertEqual(skus, {"JAGER-20", "JAGER-700", "JAGER-1000"})
+        self.assertEqual(skus, {"JAGER-20", "JAGER-200-LIMITED", "JAGER-700", "JAGER-1000"})
         self.assertTrue(product["images"])
 
     def test_real_menu_categories_prices_and_combo_items(self):
@@ -110,7 +110,7 @@ class PublicCatalogTests(TestCase):
         for sku, price in expected.items():
             self.assertEqual(prices[sku], price, sku)
         # JAGER-700 was edited to 500000 by seed_and_price in setUpTestData.
-        self.assertEqual(Product.objects.count(), 34)
+        self.assertEqual(Product.objects.count(), 33)
         self.assertEqual(ProductVariant.objects.count(), 38)
         self.assertEqual(
             ComboItem.objects.filter(deleted_at__isnull=True).count(), 48)
@@ -130,8 +130,7 @@ class PublicCatalogTests(TestCase):
         self.assertEqual(settings["AGE_RESTRICTION"], "18+")
         self.assertEqual(settings["DRINK_DRIVING_WARNING"],
                          "Đã uống không lái xe")
-        self.assertEqual(settings["PROMOTION_NOTE"],
-                         "Mua 1 chai bất kỳ tặng 1 ly shot thường")
+        self.assertNotIn("PROMOTION_NOTE", settings)
 
     def test_inactive_product_hidden(self):
         inactive = ProductStatus.objects.get(code="INACTIVE")
@@ -139,7 +138,7 @@ class PublicCatalogTests(TestCase):
         response = self.client.get("/api/products/?page_size=100")
         slugs = {p["slug"] for p in response.data["data"]}
         self.assertNotIn("jagermeister", slugs)
-        self.assertEqual(len(slugs), 33)
+        self.assertEqual(len(slugs), 32)
 
     def test_seed_is_idempotent_and_keeps_edited_price(self):
         from django.core.management import call_command
@@ -147,5 +146,5 @@ class PublicCatalogTests(TestCase):
         variant = ProductVariant.objects.get(sku="JAGER-700")
         self.assertEqual(str(variant.sale_price), "500000.00")
         self.assertEqual(Product.objects.filter(code="JAGERMEISTER").count(), 1)
-        self.assertEqual(Product.objects.count(), 34)
+        self.assertEqual(Product.objects.count(), 33)
         self.assertEqual(ProductVariant.objects.count(), 38)

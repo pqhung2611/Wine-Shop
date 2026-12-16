@@ -2,7 +2,7 @@
 
 import { useMemo, useState } from "react";
 import { Check, ShoppingBag } from "lucide-react";
-import BottlePlaceholder from "@/components/common/BottlePlaceholder";
+import { productImage } from "@/lib/productImages";
 import {
   API_BASE,
   formatVND,
@@ -35,7 +35,7 @@ export default function ProductCard({
   const [variantId, setVariantId] = useState<number | null>(null);
   const [added, setAdded] = useState(false);
   const variant = variants.find((v) => v.id === variantId) ?? variants[0];
-  const src = imageSrc(product);
+  const src = imageSrc(product) ?? productImage(product, variant?.volume_ml);
   const brand = nameOf(product.brand);
   const category = nameOf(product.category);
 
@@ -48,34 +48,23 @@ export default function ProductCard({
 
   return (
     <article className="group flex flex-col overflow-hidden rounded-3xl border border-emerald-400/15 bg-[#062b18] transition hover:-translate-y-1 hover:border-orange-500/70 hover:shadow-xl hover:shadow-black/50 motion-reduce:transition-none motion-reduce:hover:translate-y-0">
-      <div className="relative flex h-60 items-center justify-center bg-[radial-gradient(ellipse_at_center,rgba(34,197,94,0.22),transparent_65%)] p-4">
+      <div className="relative h-60 overflow-hidden bg-[#04120a]">
         {product.isSample && (
-          <span className="absolute top-3 left-3 rounded-full bg-orange-500 px-2.5 py-1 text-[11px] font-bold tracking-wide text-emerald-950 uppercase">
+          <span className="absolute top-3 left-3 z-10 rounded-full bg-orange-500 px-2.5 py-1 text-[11px] font-bold tracking-wide text-emerald-950 uppercase">
             Theo menu
           </span>
         )}
         {category && (
-          <span className="absolute top-3 right-3 rounded-full border border-emerald-300/25 bg-black/30 px-2.5 py-1 text-[11px] font-medium text-emerald-100">
+          <span className="absolute top-3 right-3 z-10 rounded-full border border-emerald-300/25 bg-black/30 px-2.5 py-1 text-[11px] font-medium text-emerald-100">
             {category}
           </span>
         )}
-        {src ? (
-          // Backend image hosts are deployment-specific, so plain <img> avoids
-          // hard-coding next/image remotePatterns.
-          // eslint-disable-next-line @next/next/no-img-element
-          <img
-            src={src}
-            alt={product.images?.[0]?.alt_text || product.name}
-            className="max-h-full w-auto object-contain"
-            loading="lazy"
-          />
-        ) : (
-          <BottlePlaceholder className="h-52 w-auto transition group-hover:scale-[1.03]" />
-        )}
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img src={src} alt={product.images?.[0]?.alt_text || product.name} className="absolute inset-0 h-full w-full object-cover transition duration-500 group-hover:scale-[1.04]" loading="lazy" />
       </div>
 
       <div className="flex flex-1 flex-col p-5">
-        {brand && (
+        {brand && brand !== product.name && (
           <p className="text-xs font-semibold tracking-[0.2em] text-orange-400 uppercase">{brand}</p>
         )}
         <h3 className="mt-1.5 text-xl font-black tracking-tight text-white">{product.name}</h3>

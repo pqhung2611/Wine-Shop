@@ -1,145 +1,62 @@
 "use client";
 
-import { ArrowDown, Snowflake, Zap } from "lucide-react";
-import BottlePlaceholder from "@/components/common/BottlePlaceholder";
+import { ArrowDown, ArrowRight } from "lucide-react";
 import { QuickContactLinks } from "@/components/common/QuickContactButtons";
-import StagMark from "@/components/common/StagMark";
 import { activeVariants, formatVND, toNumber, type Product } from "@/lib/api";
-import { FREE_SHIP_NOTE, PROMO_NOTE, SLOGAN } from "@/lib/contact";
+import { SLOGAN } from "@/lib/contact";
 
 export default function Hero({ mainProduct }: { mainProduct: Product | null }) {
   const variants = activeVariants(mainProduct);
-  const heroVariant =
-    variants.find((v) => v.volume_ml === 700) ?? variants[variants.length - 1];
+  const heroVariant = variants.find((v) => v.volume_ml === 700) ?? variants[variants.length - 1];
   const fromPrice = heroVariant ? toNumber(heroVariant.sale_price) : null;
-  const isJager = /j[aä]germeister/i.test(
-    `${mainProduct?.name ?? ""} ${typeof mainProduct?.brand === "object" ? (mainProduct?.brand?.name ?? "") : ""}`,
-  );
-
-
   return (
     <section id="trang-chu" className="relative overflow-hidden bg-black">
-      {/* deep-forest glow + frost haze */}
-      <div
-        aria-hidden
-        className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_at_75%_20%,rgba(255,106,0,0.20),transparent_50%),radial-gradient(ellipse_at_15%_90%,rgba(10,80,45,0.55),transparent_60%),radial-gradient(ellipse_at_85%_95%,rgba(125,211,252,0.12),transparent_45%)]"
-      />
-      <StagMark
-        className="pointer-events-none absolute -right-10 top-6 size-[26rem] text-emerald-400/10"
-      />
-      <p
-        aria-hidden
-        className="text-outline pointer-events-none absolute -bottom-4 left-0 text-[19vw] leading-none font-black tracking-tighter whitespace-nowrap uppercase opacity-25 select-none"
-      >
-        Ice Cold
-      </p>
-
-      <div className="relative mx-auto grid max-w-7xl items-center gap-10 px-4 pt-14 pb-24 sm:px-6 lg:grid-cols-[1.15fr_0.85fr] lg:px-8 lg:pt-20">
+      {/* eslint-disable-next-line @next/next/no-img-element */}
+      <img src="/images/shop/khong-gian.jpg" alt="" aria-hidden className="absolute inset-0 h-full w-full object-cover object-[70%_center] opacity-45" />
+      <div aria-hidden className="absolute inset-0 bg-[linear-gradient(100deg,rgba(0,0,0,0.94)_0%,rgba(2,20,11,0.86)_45%,rgba(0,0,0,0.35)_100%)]" />
+      <div aria-hidden className="absolute inset-x-0 bottom-0 h-40 bg-gradient-to-t from-black to-transparent" />
+      <div className="relative mx-auto grid max-w-7xl items-center gap-12 px-4 pt-16 pb-20 sm:px-6 lg:grid-cols-[1.1fr_0.9fr] lg:px-8 lg:pt-24 lg:pb-28">
         <div>
-          <p
-            className="fade-up inline-flex items-center gap-2 rounded-full border border-sky-300/40 bg-sky-300/10 px-4 py-1.5 text-xs font-black tracking-[0.25em] text-sky-200 uppercase"
-          >
-            <Snowflake className="size-4" aria-hidden /> {SLOGAN} · Uống lạnh sâu -18°C
+          <p className="fade-up flex items-center gap-3 text-[11px] font-semibold tracking-[0.42em] text-orange-400 uppercase">
+            <span className="h-px w-10 bg-orange-500" aria-hidden /> {SLOGAN}
           </p>
-
-          <h1 style={{ animationDelay: "0.08s" }}
-            className="fade-up mt-6 text-6xl leading-[0.92] font-black tracking-tight text-white uppercase italic sm:text-7xl xl:text-8xl"
-          >
-            {isJager || !mainProduct ? (
-              <>
-                Jäger
-                <span className="block text-orange-500">meister</span>
-              </>
-            ) : (
-              <span className="block text-orange-500">{mainProduct.name}</span>
-            )}
+          <h1 style={{ animationDelay: "0.08s" }} className="fade-up mt-6 text-6xl leading-[0.95] font-extrabold tracking-tight text-white uppercase sm:text-7xl xl:text-[6.5rem]">
+            Jager<span className="block bg-gradient-to-r from-orange-400 to-amber-500 bg-clip-text text-transparent">meister</span>
           </h1>
-
-          <p
-            style={{ animationDelay: "0.16s" }}
-            className="fade-up mt-6 max-w-xl text-lg leading-relaxed text-emerald-50/80"
-          >
-            <strong className="text-white">56 loại thảo mộc.</strong>{" "}
-            Chất riêng không thể nhầm lẫn.{" "}
-            Di sản hương vị từ nước Đức, đậm đà hương thảo mộc, cân bằng qua từng tầng hương vị.
+          <p style={{ animationDelay: "0.16s" }} className="fade-up mt-7 max-w-xl text-lg leading-relaxed font-light text-emerald-50/85">
+            <strong className="font-semibold text-white">56 loại thảo mộc.</strong> Di sản hương vị từ nước Đức, đậm đà và cân bằng qua từng tầng hương — ngon nhất khi uống lạnh sâu ở <strong className="font-semibold text-white">-18°C</strong>.
           </p>
-          <div className="fade-up mt-7 flex flex-wrap gap-2.5" style={{ animationDelay: "0.24s" }}>
-            {["56 thảo mộc", "-18°C ice cold", "35% ABV", "20ml · 200ml · 700ml · 1000ml"].map((b) => (
-              <span
-                key={b}
-                className="rounded-full border border-emerald-300/25 bg-emerald-950/70 px-3.5 py-1.5 text-sm font-bold text-emerald-100"
-              >
-                {b}
-              </span>
+          <div className="fade-up mt-8 flex flex-wrap gap-x-8 gap-y-3 text-sm text-emerald-50/70" style={{ animationDelay: "0.24s" }}>
+            {["56 thảo mộc", "35% ABV", "20ml · 200ml · 700ml · 1000ml"].map((b) => (
+              <span key={b} className="flex items-center gap-2"><span className="size-1 rounded-full bg-orange-500" aria-hidden />{b}</span>
             ))}
           </div>
-
-          <div className="fade-up mt-9" style={{ animationDelay: "0.32s" }}>
-            <div className="flex flex-wrap items-center gap-4">
-              <a
-                href="#best-seller"
-                className="inline-flex h-14 items-center gap-2 rounded-full bg-orange-500 px-8 text-lg font-black tracking-wide text-black uppercase italic shadow-xl shadow-orange-950/60 transition hover:bg-orange-400"
-              >
-                <Zap className="size-5" aria-hidden /> Đặt ngay
-              </a>
+          <div className="fade-up mt-10" style={{ animationDelay: "0.32s" }}>
+            <div className="flex flex-wrap items-center gap-6">
+              <a href="#best-seller" className="btn-primary">Đặt ngay <ArrowRight className="size-5" aria-hidden /></a>
               {fromPrice !== null && (
                 <p className="leading-tight">
-                  <span className="block text-xs font-bold tracking-widest text-emerald-100/60 uppercase">
-                    Chai 700ml{mainProduct?.isSample ? " · giá theo menu" : ""}
-                  </span>
-                  <span className="text-3xl font-black text-orange-400">
-                    {formatVND(fromPrice)}
-                  </span>
+                  <span className="block text-[11px] font-medium tracking-[0.25em] text-emerald-50/55 uppercase">Chai 700ml</span>
+                  <span className="text-3xl font-light tracking-wide text-white">{formatVND(fromPrice)}</span>
                 </p>
               )}
             </div>
-            <QuickContactLinks className="mt-5" />
-            <a
-              href="#best-seller"
-              className="mt-6 inline-flex items-center gap-1.5 text-sm font-semibold text-emerald-100/70 underline-offset-4 hover:text-orange-300 hover:underline"
-            >
+            <QuickContactLinks className="mt-6" />
+            <a href="#best-seller" className="mt-7 inline-flex items-center gap-1.5 text-sm text-emerald-50/65 underline-offset-4 transition hover:text-orange-300 hover:underline">
               Xem các dung tích bán chạy <ArrowDown className="size-4" aria-hidden />
             </a>
           </div>
         </div>
-
-        <div className="fade-scale relative mx-auto" style={{ animationDelay: "0.15s" }}>
-          <div
-            aria-hidden
-            className="absolute inset-0 scale-90 rounded-full bg-emerald-500/25 blur-3xl"
-          />
-          {/* rotating badge */}
-          <div
-            aria-hidden
-            className="absolute -top-2 -left-4 z-10 size-28 sm:-left-10 sm:size-32"
-          >
-            <svg viewBox="0 0 100 100" className="size-full animate-[spin_18s_linear_infinite] motion-reduce:animate-none">
-              <defs>
-                <path id="hole-circle" d="M50 50 m-38 0 a38 38 0 1 1 76 0 a38 38 0 1 1 -76 0" />
-              </defs>
-              <circle cx="50" cy="50" r="49" fill="#ff6a00" />
-              <text fontSize="10.5" fontWeight="900" letterSpacing="2.5" fill="#000">
-                <textPath href="#hole-circle">ICE COLD -18°C • 56 HERBS •</textPath>
-              </text>
-            </svg>
-            <Snowflake className="absolute inset-0 m-auto size-8 text-black" aria-hidden />
-          </div>
-
-          <div className="float-y relative">
-            <BottlePlaceholder
-              label={isJager || !mainProduct ? "Jägermeister" : "HoLe"}
-              className="h-[26rem] w-auto drop-shadow-[0_35px_45px_rgba(0,0,0,0.8)] sm:h-[32rem]"
-            />
-          </div>
-
-          <p className="relative mt-2 text-center">
-            <span className="inline-block -rotate-2 rounded-lg bg-sky-300 px-3 py-1 text-sm font-black tracking-wide text-emerald-950 uppercase italic">
-              Để tủ đông · Uống ở -18°C
-            </span>
-          </p>
-          <p className="mt-3 text-center text-[11px] tracking-widest text-emerald-100/40 uppercase">
-            Hình minh họa
-          </p>
+        <div className="fade-scale relative mx-auto w-full max-w-md" style={{ animationDelay: "0.15s" }}>
+          <div aria-hidden className="absolute -inset-8 rounded-full bg-orange-500/15 blur-3xl" />
+          <figure className="relative overflow-hidden rounded-[2rem] border border-white/10 shadow-2xl shadow-black/70">
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img src="/images/shop/chai-mat-truoc.jpg" alt="Chai Jagermeister 700ml tại HoLe The Spirits" className="aspect-[3/4] w-full object-cover" />
+            <figcaption className="absolute inset-x-0 bottom-0 flex items-center justify-between bg-gradient-to-t from-black/85 to-transparent px-6 pt-14 pb-5">
+              <span className="text-xs font-semibold tracking-[0.3em] text-white/85 uppercase">Ice Cold · -18°C</span>
+              <span className="text-xs tracking-[0.3em] text-orange-400 uppercase">56 Herbs</span>
+            </figcaption>
+          </figure>
         </div>
       </div>
     </section>

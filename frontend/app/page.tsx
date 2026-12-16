@@ -16,7 +16,6 @@ import Faq from "@/components/home/Faq";
 import Featured from "@/components/home/Featured";
 import Hero from "@/components/home/Hero";
 import HowToOrder from "@/components/home/HowToOrder";
-import MenuSection from "@/components/home/MenuSection";
 import ShopByNeed from "@/components/home/ShopByNeed";
 import TrustStrip from "@/components/home/TrustStrip";
 import WhyChoose from "@/components/home/WhyChoose";
@@ -145,7 +144,7 @@ export default function Home() {
   const categories = useMemo(
     () =>
       Array.from(
-        new Set(secondaryProducts.map((p) => nameOf(p.category)).filter(Boolean)),
+        new Set(secondaryProducts.filter((p) => !/gift box/i.test(nameOf(p.category))).map((p) => nameOf(p.category)).filter(Boolean)),
       ).sort((a, b) => {
         const order = ["Jagermeister", "Gift Box", "Combo", "Special", "Mix", "Accessories"];
         const rank = (c: string) => {
@@ -157,9 +156,18 @@ export default function Home() {
     [secondaryProducts],
   );
 
+  const giftBoxProducts = useMemo(
+    () => secondaryProducts.filter((p) => /gift box/i.test(nameOf(p.category)) || /^gift box/i.test(p.name)),
+    [secondaryProducts],
+  );
+  const otherProducts = useMemo(
+    () => secondaryProducts.filter((p) => !giftBoxProducts.some((g) => g.id === p.id)),
+    [secondaryProducts, giftBoxProducts],
+  );
+
   const visible = useMemo(() => {
     const q = query.trim().toLowerCase();
-    return secondaryProducts.filter((p) => {
+    return otherProducts.filter((p) => {
       if (category && nameOf(p.category) !== category) return false;
       if (!q) return true;
       return [p.name, nameOf(p.brand), nameOf(p.category), p.short_description ?? ""]
@@ -167,7 +175,7 @@ export default function Home() {
         .toLowerCase()
         .includes(q);
     });
-  }, [secondaryProducts, query, category]);
+  }, [otherProducts, query, category]);
 
   const addToCart = (product: Product, variant: ProductVariant, quantity = 1) => {
     setCart((prev) => {
@@ -215,20 +223,37 @@ export default function Home() {
           loading={loading}
           onBuy={buyNow}
         />
-        <MenuSection />
         <ShopByNeed />
         <WhyChoose />
+        <Featured
+          id="gift-box"
+          eyebrow="Quà tặng"
+          title="Gift Box Jagermeister"
+          subtitle="Hộp quà Jagermeister kèm phụ kiện — sẵn sàng để tặng, không cần gói thêm."
+          products={giftBoxProducts}
+          loading={loading}
+          isFallback={false}
+          error={null}
+          query=""
+          onQueryChange={() => {}}
+          onRetry={() => {}}
+          onAdd={addToCart}
+        />
         <Categories
           categories={categories}
           active={category}
           onSelect={(c) => {
             setCategory(c);
             document
-              .getElementById("san-pham")
+              .getElementById("ruou-khac")
               ?.scrollIntoView({ behavior: "smooth", block: "start" });
           }}
         />
         <Featured
+          id="ruou-khac"
+          eyebrow="Ngoài Jagermeister"
+          title="Rượu khác"
+          subtitle="Các dòng spirits chọn lọc khác tại HoLe — số lượng có hạn."
           products={visible}
           loading={loading}
           isFallback={isFallback}

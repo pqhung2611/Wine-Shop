@@ -123,9 +123,7 @@ SETTINGS = [
     ("GENERAL", "DRINK_DRIVING_WARNING", "Cảnh báo lái xe",
      "Đã uống không lái xe", "STRING"),
     ("GENERAL", "CURRENCY", "Tiền tệ", "VND", "STRING"),
-    ("BUSINESS", "PROMOTION_NOTE", "Khuyến mãi",
-     "Mua 1 chai bất kỳ tặng 1 ly shot thường", "STRING"),
-    ("BUSINESS", "FREE_SHIPPING_NOTE", "Chính sách giao hàng",
+        ("BUSINESS", "FREE_SHIPPING_NOTE", "Chính sách giao hàng",
      "Free ship hỏa tốc bán kính 3km từ vòng xoay Tam Hiệp", "STRING"),
     ("BUSINESS", "DEFAULT_WAREHOUSE_CODE", "Kho mặc định", "WH-HUNG-LE", "STRING"),
     ("BUSINESS", "LOYALTY_POINTS_VND_PER_POINT", "VND cho 1 điểm tích lũy",
@@ -143,7 +141,7 @@ SETTINGS = [
 FORCE_SETTING_KEYS = {
     "SHOP_NAME", "SHOP_SLOGAN", "SHOP_PHONES", "SHOP_PHONE_1", "SHOP_PHONE_2",
     "SHOP_PHONE_3", "AGE_RESTRICTION", "AGE_NOTICE", "DRINK_DRIVING_WARNING",
-    "PROMOTION_NOTE", "FREE_SHIPPING_NOTE", "DEFAULT_WAREHOUSE_CODE",
+    "FREE_SHIPPING_NOTE", "DEFAULT_WAREHOUSE_CODE",
 }
 
 # Excel operations: stock is held per person — one warehouse per staff,
@@ -168,7 +166,7 @@ CATEGORIES = [
 
 BRANDS = {
     # code: (name, slug, country_code or None, is_featured)
-    "JAGERMEISTER": ("Jägermeister", "jagermeister", "DE", True),
+    "JAGERMEISTER": ("Jagermeister", "jagermeister", "DE", True),
     "HOLE": ("HoLe The Spirits", "hole-the-spirits", None, False),
     "RED_BULL": ("Red Bull", "red-bull", None, False),
     "BAILEYS": ("Baileys", "baileys", None, False),
@@ -181,10 +179,10 @@ BRANDS = {
 
 # Component SKU labels used in Combo/Gift Box descriptions.
 COMPONENT_LABELS = {
-    "JAGER-20": "Jägermeister 20ml",
-    "JAGER-700": "Jägermeister 700ml",
-    "JAGER-1000": "Jägermeister 1000ml",
-    "ACC-LY-SHOT": "ly shot Jager trắng",
+    "JAGER-20": "Jagermeister 20ml",
+    "JAGER-700": "Jagermeister 700ml",
+    "JAGER-1000": "Jagermeister 1000ml",
+    "ACC-LY-SHOT": "ly shot Jagermeister trắng",
     "ACC-LY-ROCK": "ly rock vân kim cương đế xoay",
     "ACC-VOI-VANG": "vòi rót đầu hươu (màu vàng mặc định)",
     "MIX-RED-BULL": "Red Bull",
@@ -211,19 +209,17 @@ def _single(category, brand, code, name, slug, sku, price, volume=None,
 
 MENU = [
     # --- Jagermeister ---------------------------------------------------
-    _item("JAGERMEISTER", "JAGERMEISTER", "JAGERMEISTER", "Jägermeister",
+    _item("JAGERMEISTER", "JAGERMEISTER", "JAGERMEISTER", "Jagermeister",
           "jagermeister",
           [("JAGER-20", 20, "BOTTLE", 55000, False),
+           ("JAGER-200-LIMITED", 200, "BOTTLE", 290000, False),
            ("JAGER-700", 700, "BOTTLE", 400000, True),
            ("JAGER-1000", 1000, "BOTTLE", 500000, False)],
-          description="Jägermeister — các dung tích 20ml, 700ml và 1000ml.",
+          description="Jagermeister — các dung tích 20ml, 200ml, 700ml và 1000ml.",
           featured=True, alcohol=Decimal("35.00"), origin="DE"),
-    _single("JAGERMEISTER", "JAGERMEISTER", "JAGER-200-LIMITED",
-            "Jägermeister 200ml Limited", "jagermeister-200ml-limited",
-            "JAGER-200-LIMITED", 290000, volume=200),
     # --- Accessories ------------------------------------------------------
     _single("ACCESSORIES", "JAGERMEISTER", "LY-SHOT-JAGER",
-            "Ly shot Jager trắng", "ly-shot-jager-trang",
+            "Ly shot Jagermeister trắng", "ly-shot-jager-trang",
             "ACC-LY-SHOT", 100000, unit="PIECE"),
     _single("ACCESSORIES", "HOLE", "LY-ROCK",
             "Ly rock vân kim cương đế xoay", "ly-rock-van-kim-cuong-de-xoay",
@@ -256,43 +252,43 @@ MENU = [
             "yego-hunter-700ml", "SPECIAL-YEGO-HUNTER-700", 680000,
             volume=700),
     _single("SPECIAL", "JAGERMEISTER", "JAGER-COOLPACK-350",
-            "Jager CoolPack 350ml", "jager-coolpack-350ml",
+            "Jagermeister CoolPack 350ml", "jager-coolpack-350ml",
             "SPECIAL-JAGER-COOLPACK-350", 900000, volume=350),
     _single("SPECIAL", "JAGERMEISTER", "JAGER-SCHARF-700",
-            "Jager Scharf 700ml", "jager-scharf-700ml",
+            "Jagermeister Scharf 700ml", "jager-scharf-700ml",
             "SPECIAL-JAGER-SCHARF-700", 1100000, volume=700),
     _single("SPECIAL", "JAGERMEISTER", "JAGER-COLDBREW-700",
-            "Jager Coldbrew 700ml", "jager-coldbrew-700ml",
+            "Jagermeister Coldbrew 700ml", "jager-coldbrew-700ml",
             "SPECIAL-JAGER-COLDBREW-700", 1200000, volume=700),
     _single("SPECIAL", "JAGERMEISTER", "JAGER-SPICE-700",
-            "Jager Spice 700ml", "jager-spice-700ml",
+            "Jagermeister Spice 700ml", "jager-spice-700ml",
             "SPECIAL-JAGER-SPICE-700", 1300000, volume=700),
     _single("SPECIAL", "JAGERMEISTER", "JAGER-MANIFEST-1000",
-            "Jager Manifest 1000ml", "jager-manifest-1000ml",
+            "Jagermeister Manifest 1000ml", "jager-manifest-1000ml",
             "SPECIAL-JAGER-MANIFEST-1000", 2300000, volume=1000),
     # --- Combo ------------------------------------------------------------
     _single("COMBO", "JAGERMEISTER", "COMBO-1",
-            "Combo 1: Jägermeister 700ml + Ly Rock", "combo-1",
+            "Combo 1: Jagermeister 700ml + Ly Rock", "combo-1",
             "COMBO-1", 420000, unit="PIECE",
             components=["JAGER-700", "ACC-LY-ROCK"]),
     _single("COMBO", "JAGERMEISTER", "COMBO-2",
-            "Combo 2: Jägermeister 1000ml + Ly Rock", "combo-2",
+            "Combo 2: Jagermeister 1000ml + Ly Rock", "combo-2",
             "COMBO-2", 520000, unit="PIECE",
             components=["JAGER-1000", "ACC-LY-ROCK"]),
     _single("COMBO", "JAGERMEISTER", "COMBO-3",
-            "Combo 3: Jägermeister 700ml + Vòi rót đầu hươu", "combo-3",
+            "Combo 3: Jagermeister 700ml + Vòi rót đầu hươu", "combo-3",
             "COMBO-3", 465000, unit="PIECE",
             components=["JAGER-700", "ACC-VOI-VANG"]),
     _single("COMBO", "JAGERMEISTER", "COMBO-4",
-            "Combo 4: Jägermeister 1000ml + Vòi rót đầu hươu", "combo-4",
+            "Combo 4: Jagermeister 1000ml + Vòi rót đầu hươu", "combo-4",
             "COMBO-4", 565000, unit="PIECE",
             components=["JAGER-1000", "ACC-VOI-VANG"]),
     _single("COMBO", "JAGERMEISTER", "COMBO-5",
-            "Combo 5: Jägermeister 700ml + Vòi rót đầu hươu + Ly Rock",
+            "Combo 5: Jagermeister 700ml + Vòi rót đầu hươu + Ly Rock",
             "combo-5", "COMBO-5", 485000, unit="PIECE",
             components=["JAGER-700", "ACC-VOI-VANG", "ACC-LY-ROCK"]),
     _single("COMBO", "JAGERMEISTER", "COMBO-6",
-            "Combo 6: Jägermeister 1000ml + Vòi rót đầu hươu + Ly Rock",
+            "Combo 6: Jagermeister 1000ml + Vòi rót đầu hươu + Ly Rock",
             "combo-6", "COMBO-6", 585000, unit="PIECE",
             components=["JAGER-1000", "ACC-VOI-VANG", "ACC-LY-ROCK"]),
     # --- Gift Box ---------------------------------------------------------
@@ -569,7 +565,7 @@ class Command(BaseCommand):
                 deleted_at=timezone.now())
 
         # Retire the old placeholder sample categories once empty of
-        # active products (the Jägermeister product moved categories).
+        # active products (the Jagermeister product moved categories).
         for code in ("SPIRITS", "LIQUEUR"):
             old = Category.objects.filter(code=code).first()
             if old and not Product.objects.filter(

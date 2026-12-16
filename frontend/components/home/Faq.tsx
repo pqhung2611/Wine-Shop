@@ -4,19 +4,19 @@ import Reveal from "@/components/common/Reveal";
 
 const FAQS = [
   {
-    q: "Jägermeister là gì? Có nguồn gốc từ đâu?",
-    a: "Jägermeister là dòng rượu mùi thảo mộc nổi tiếng có nguồn gốc từ Đức, được sản xuất từ công thức kết hợp 56 loại thảo mộc, rễ cây, trái cây và gia vị. Sản phẩm có hương vị đặc trưng, cân bằng giữa vị thảo mộc, ngọt nhẹ và đắng dịu."
+    q: "Jagermeister là gì? Có nguồn gốc từ đâu?",
+    a: "Jagermeister là dòng rượu mùi thảo mộc nổi tiếng có nguồn gốc từ Đức, được sản xuất từ công thức kết hợp 56 loại thảo mộc, rễ cây, trái cây và gia vị. Sản phẩm có hương vị đặc trưng, cân bằng giữa vị thảo mộc, ngọt nhẹ và đắng dịu."
   },
   {
-    q: "Jägermeister có những dung tích nào?",
+    q: "Jagermeister có những dung tích nào?",
     a: "HoLe The Spirits hiện cung cấp các dung tích 20ml, 200ml, 700ml và 1000ml. Tùy theo nhu cầu sử dụng, khách hàng có thể lựa chọn chai đơn, combo kèm phụ kiện hoặc đặt số lượng nhiều."
   },
   {
-    q: "Jägermeister uống như thế nào?",
-    a: "Jägermeister có thể thưởng thức nguyên chất, ướp lạnh hoặc sử dụng làm nguyên liệu pha chế cocktail. Một cách thưởng thức phổ biến là làm lạnh chai trước khi rót ra ly shot. Ngoài ra, bạn có thể kết hợp cùng Soda, Redbull hoặc các nguyên liệu pha chế phù hợp."
+    q: "Jagermeister uống như thế nào?",
+    a: "Jagermeister có thể thưởng thức nguyên chất, ướp lạnh hoặc sử dụng làm nguyên liệu pha chế cocktail. Một cách thưởng thức phổ biến là làm lạnh chai trước khi rót ra ly shot. Ngoài ra, bạn có thể kết hợp cùng Soda, Redbull hoặc các nguyên liệu pha chế phù hợp."
   },
   {
-    q: "Jägermeister có phải hàng chính hãng không?",
+    q: "Jagermeister có phải hàng chính hãng không?",
     a: "HoLe The Spirits ưu tiên nguồn hàng có xuất xứ rõ ràng. Khách hàng có thể kiểm tra bao bì, tem nhãn, seal niêm phong, thông tin nhà sản xuất và chứng từ liên quan. Nếu cần xác minh thêm thông tin sản phẩm, vui lòng liên hệ shop để được hỗ trợ."
   },
   {
@@ -40,7 +40,7 @@ const FAQS = [
     a: "Có. HoLe có chính sách giá sỉ dành cho khách hàng đặt số lượng lớn, với các mức giá theo số lượng đơn hàng. Vui lòng liên hệ trực tiếp để nhận bảng giá sỉ và tư vấn chi tiết."
   },
   {
-    q: "Mua Jägermeister có được tặng ly shot không?",
+    q: "Mua Jagermeister có được tặng ly shot không?",
     a: "HoLe có chương trình quà tặng kèm theo từng thời điểm và sản phẩm áp dụng. Chính sách quà tặng sẽ được xác nhận cụ thể khi khách hàng đặt hàng."
   },
   {
@@ -48,7 +48,7 @@ const FAQS = [
     a: "Nếu sản phẩm có dấu hiệu vỡ, rò rỉ hoặc hư hỏng khi nhận hàng, vui lòng chụp ảnh hoặc quay video tình trạng kiện hàng và liên hệ shop ngay để được kiểm tra, hỗ trợ xử lý theo chính sách đổi trả."
   },
   {
-    q: "Cách bảo quản Jägermeister sau khi mở nắp?",
+    q: "Cách bảo quản Jagermeister sau khi mở nắp?",
     a: "Sau khi mở nắp, hãy đậy kín chai, bảo quản ở nơi mát, tránh ánh nắng trực tiếp và nhiệt độ cao. Bạn cũng có thể làm lạnh chai trước khi thưởng thức theo sở thích."
   },
   {
@@ -66,10 +66,10 @@ export default function Faq() {
     <section id="faq" className="scroll-mt-20 bg-black">
       <div className="mx-auto max-w-4xl px-4 py-16 sm:px-6 lg:px-8 lg:py-20">
         <Reveal className="text-center">
-          <p className="text-xs font-black tracking-[0.35em] text-orange-500 uppercase">
+          <p className="text-[11px] font-semibold tracking-[0.42em] text-orange-400 uppercase">
             Hỏi đáp
           </p>
-          <h2 className="mt-3 text-4xl font-black tracking-tight text-white uppercase italic sm:text-5xl">
+          <h2 className="mt-3 text-4xl font-extrabold tracking-tight text-white uppercase sm:text-5xl">
             Câu hỏi thường gặp
           </h2>
         </Reveal>

@@ -24,10 +24,10 @@ export default function HowToOrder() {
     <section id="cach-dat" className="scroll-mt-20 bg-[#04170d]">
       <div className="mx-auto max-w-7xl px-4 py-16 sm:px-6 lg:px-8 lg:py-20">
         <Reveal className="text-center">
-          <p className="text-xs font-black tracking-[0.35em] text-orange-500 uppercase">
+          <p className="text-[11px] font-semibold tracking-[0.42em] text-orange-400 uppercase">
             Đặt hàng trong 3 bước
           </p>
-          <h2 className="mt-3 text-4xl font-black tracking-tight text-white uppercase italic sm:text-5xl">
+          <h2 className="mt-3 text-4xl font-extrabold tracking-tight text-white uppercase sm:text-5xl">
             Đơn giản. Nhanh. Lạnh buốt.
           </h2>
         </Reveal>
@@ -41,11 +41,11 @@ export default function HowToOrder() {
             <Reveal key={s.title} delay={i * 0.12} className="relative text-center">
               <div className="relative mx-auto flex size-20 items-center justify-center rounded-full border-2 border-orange-500 bg-black">
                 <s.icon className="size-9 text-orange-400" aria-hidden />
-                <span className="absolute -top-2 -right-2 flex size-8 items-center justify-center rounded-full bg-orange-500 text-base font-black text-black italic">
+                <span className="absolute -top-2 -right-2 flex size-8 items-center justify-center rounded-full bg-orange-500 text-base font-extrabold text-black">
                   {i + 1}
                 </span>
               </div>
-              <h3 className="mt-5 text-xl font-black tracking-tight text-white uppercase italic">
+              <h3 className="mt-5 text-xl font-extrabold tracking-tight text-white uppercase">
                 {s.title}
               </h3>
               <p className="mx-auto mt-2 max-w-xs text-sm leading-relaxed text-emerald-100/65">
@@ -58,7 +58,7 @@ export default function HowToOrder() {
         <Reveal className="mt-12 text-center">
           <a
             href="#best-seller"
-            className="inline-flex h-13 items-center rounded-full bg-orange-500 px-8 py-3.5 text-base font-black tracking-wide text-black uppercase italic transition hover:bg-orange-400"
+            className="inline-flex h-13 items-center rounded-full bg-orange-500 px-8 py-3.5 text-base font-extrabold tracking-wide text-black uppercase transition hover:bg-orange-400"
           >
             Bắt đầu bước 1
           </a>

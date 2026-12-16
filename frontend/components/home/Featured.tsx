@@ -6,6 +6,10 @@ import { Skeleton } from "@/components/ui/skeleton";
 import type { Product, ProductVariant } from "@/lib/api";
 
 export default function Featured({
+  id = "san-pham",
+  eyebrow = "Ngoài best seller",
+  title = "Sản phẩm khác",
+  subtitle = "Thêm lựa chọn spirits cho tủ lạnh của bạn, ngoài chai Jagermeister chủ lực.",
   products,
   loading,
   isFallback,
@@ -15,6 +19,10 @@ export default function Featured({
   onRetry,
   onAdd,
 }: {
+  id?: string;
+  eyebrow?: string;
+  title?: string;
+  subtitle?: string;
   products: Product[];
   loading: boolean;
   isFallback: boolean;
@@ -25,14 +33,14 @@ export default function Featured({
   onAdd: (product: Product, variant: ProductVariant) => void;
 }) {
   return (
-    <section id="san-pham" className="scroll-mt-20 bg-[#04170d]"><div className="mx-auto max-w-7xl px-4 py-16 sm:px-6 lg:px-8">
+    <section id={id} className="scroll-mt-20 bg-[#04170d]"><div className="mx-auto max-w-7xl px-4 py-16 sm:px-6 lg:px-8">
       <div className="flex flex-wrap items-end justify-between gap-5">
         <div>
           <p className="text-xs font-semibold tracking-[0.3em] text-orange-400 uppercase">
-            Ngoài best seller
+            {eyebrow}
           </p>
-          <h2 className="mt-2 text-4xl font-black tracking-tight text-white uppercase italic">Sản phẩm khác</h2>
-          <p className="mt-2 max-w-lg text-sm text-emerald-100/60">Thêm lựa chọn spirits cho tủ lạnh của bạn, ngoài chai Jägermeister chủ lực.</p>
+          <h2 className="mt-2 text-4xl font-extrabold tracking-tight text-white uppercase">{title}</h2>
+          <p className="mt-2 max-w-lg text-sm font-light text-emerald-50/60">{subtitle}</p>
         </div>
         <label className="relative block w-full max-w-sm">
           <span className="sr-only">Tìm sản phẩm</span>

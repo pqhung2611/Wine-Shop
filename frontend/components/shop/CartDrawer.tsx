@@ -260,7 +260,7 @@ export default function CartDrawer({
                 <span className="text-xl font-bold text-orange-300">{formatVND(total)}</span>
               </div>
               <p className="mt-1 text-right text-xs text-emerald-100/45">
-                Mua 1 chai bất kỳ tặng 1 ly shot thường. Free ship hỏa tốc bán kính 3km từ
+                Free ship hỏa tốc bán kính 3km từ
                 vòng xoay Tam Hiệp; ngoài khu vực, phí giao sẽ được xác nhận khi gọi lại.
               </p>
 

@@ -124,7 +124,7 @@ export default function AdminDashboardPage() {
   const [purchaseError, setPurchaseError] = useState<string | null>(null);
   const [purchasing, setPurchasing] = useState(false);
 
-  const toLogin = useCallback(() => router.replace("/admin/login"), [router]);
+  const toLogin = useCallback(() => router.replace(`${process.env.NEXT_PUBLIC_ADMIN_PATH || "/hole-quan-tri-7f3k"}/login`), [router]);
 
   const loadSales = useCallback(
     async (p: "day" | "month") => {
