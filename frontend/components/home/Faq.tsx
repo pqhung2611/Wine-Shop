@@ -64,7 +64,7 @@ const FAQS = [
 export default function Faq() {
   return (
     <section id="faq" className="scroll-mt-20 bg-black">
-      <div className="mx-auto max-w-4xl px-4 py-16 sm:px-6 lg:px-8 lg:py-20">
+      <div className="mx-auto max-w-6xl px-4 py-14 sm:px-6 lg:px-8 lg:py-20">
         <Reveal className="text-center">
           <p className="text-[11px] font-semibold tracking-[0.42em] text-orange-400 uppercase">
             Hỏi đáp
@@ -74,18 +74,18 @@ export default function Faq() {
           </h2>
         </Reveal>
 
-        <div className="mt-10 space-y-3">
+        <div className="mt-10 grid items-start gap-3 md:grid-cols-2">
           {FAQS.map((f, i) => (
             <Reveal key={f.q} delay={Math.min(i, 3) * 0.06}>
               <details className="group rounded-2xl border border-emerald-400/15 bg-[#062b18]/70 open:border-orange-500/60">
-                <summary className="flex cursor-pointer list-none items-center justify-between gap-4 px-6 py-5 font-bold text-white marker:hidden [&::-webkit-details-marker]:hidden">
+                <summary className="flex cursor-pointer list-none items-center justify-between gap-4 px-5 py-4 text-[15px] font-bold text-white marker:hidden [&::-webkit-details-marker]:hidden">
                   {f.q}
                   <Plus
                     className="size-5 shrink-0 text-orange-400 transition group-open:rotate-45 motion-reduce:transition-none"
                     aria-hidden
                   />
                 </summary>
-                <p className="px-6 pb-6 text-sm leading-relaxed text-emerald-100/70">{f.a}</p>
+                <p className="px-5 pb-5 text-sm leading-relaxed text-emerald-100/70">{f.a}</p>
               </details>
             </Reveal>
           ))}
