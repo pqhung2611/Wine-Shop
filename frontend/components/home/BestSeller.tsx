@@ -37,7 +37,7 @@ export default function BestSeller({ mainProduct, comboProducts, loading, onBuy 
             <div className="mt-14 grid gap-6 sm:grid-cols-2 xl:grid-cols-4">
               {shown.map((variant, i) => {
                 const size = variant.volume_ml ?? 0;
-                const featured = size === 700;
+                const featured = size === 1000;
                 return (
                   <Reveal key={variant.id} delay={i * 0.08}>
                     <article className={`group relative flex h-full flex-col overflow-hidden rounded-[1.75rem] border bg-white/[0.03] backdrop-blur transition duration-300 hover:-translate-y-1.5 ${featured ? "border-orange-500/70 shadow-2xl shadow-orange-950/50" : "border-white/10 hover:border-orange-500/50"}`}>
@@ -50,7 +50,7 @@ export default function BestSeller({ mainProduct, comboProducts, loading, onBuy 
                         label={`Hình minh họa chai Jagermeister ${size}ml nằm trọn trong khung`}
                         className="aspect-[4/5] w-full shrink-0"
                       />
-                      <div className="flex flex-1 flex-col p-6 pt-2 text-center">
+                      <div className="flex flex-1 flex-col p-6 text-center">
                         <h3 className="text-xl font-bold tracking-wide text-white uppercase">Jagermeister {size}ml</h3>
                         <p className="mt-2 min-h-10 text-sm leading-5 font-light text-emerald-50/65">{SIZE_NOTES[size] ?? "Để tủ đông, uống lạnh -18°C"}</p>
                         <p className="mt-5 mb-6 text-3xl font-light tracking-wide text-white">{formatVND(variant.sale_price)}</p>

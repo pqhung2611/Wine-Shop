@@ -12,7 +12,7 @@ const REASONS = [
   },
   {
     icon: Gift,
-    title: "Combo & Gift Box sẵn sàng",
+    title: "Combo & Gift Box",
     desc: "Combo kèm ly rock, vòi rót đầu hươu và Gift Box đóng hộp chỉn chu — mua uống hay làm quà đều đẹp.",
   },
   {
@@ -53,12 +53,12 @@ export default function WhyChoose() {
         <div className="mt-6 grid gap-5 sm:grid-cols-2 lg:grid-cols-4">
           {REASONS.map((r, i) => (
             <Reveal key={r.title} delay={i * 0.08}>
-              <article className="h-full rounded-[1.75rem] border border-emerald-400/15 bg-[#062b18]/80 p-6">
+              <article className="flex h-full flex-col rounded-[1.75rem] border border-emerald-400/15 bg-[#062b18]/80 p-6">
                 <r.icon className="size-9 text-orange-500" aria-hidden />
-                <h3 className="mt-4 text-lg font-extrabold tracking-tight text-white uppercase">
+                <h3 className="mt-5 truncate text-base font-extrabold tracking-tight whitespace-nowrap text-white uppercase">
                   {r.title}
                 </h3>
-                <p className="mt-2 text-sm leading-relaxed text-emerald-100/65">{r.desc}</p>
+                <p className="mt-3 text-sm leading-relaxed text-emerald-100/65">{r.desc}</p>
               </article>
             </Reveal>
           ))}

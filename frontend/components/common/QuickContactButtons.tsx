@@ -1,6 +1,7 @@
 "use client";
 
 import { MessageCircle, Phone } from "lucide-react";
+import { FACEBOOK_PAGES } from "@/lib/contact";
 import { CONTACT_PHONE, CONTACT_PHONE_HREF, HAS_QUICK_CONTACT, ZALO_URL } from "@/lib/contact";
 
 /** Inline quick-contact buttons; render nothing when env is unset. */
@@ -18,14 +19,10 @@ export function QuickContactLinks({ className = "" }: { className?: string }) {
           <MessageCircle className="size-5 shrink-0" aria-hidden /> Chat Zalo
         </a>
       )}
-      {CONTACT_PHONE && CONTACT_PHONE_HREF && (
-        <a
-          href={CONTACT_PHONE_HREF}
-          className="btn-secondary"
-        >
-          <Phone className="size-5 shrink-0" aria-hidden /> {CONTACT_PHONE}
-        </a>
-      )}
+      <a href={FACEBOOK_PAGES[0].url} target="_blank" rel="noopener noreferrer" className="btn-secondary" aria-label="Facebook Shop Rượu HoLe Jagermeister Biên Hòa">
+        <svg viewBox="0 0 24 24" className="size-5 shrink-0" fill="currentColor" aria-hidden="true"><path d="M13.5 21v-7h2.4l.4-3h-2.8V9.1c0-.9.3-1.5 1.6-1.5h1.3V4.9c-.3 0-1.1-.1-2-.1-2 0-3.4 1.2-3.4 3.5V11H8.5v3H11v7h2.5Z" /></svg>
+        Facebook HoLe
+      </a>
     </div>
   );
 }

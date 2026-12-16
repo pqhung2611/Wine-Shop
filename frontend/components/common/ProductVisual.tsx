@@ -43,6 +43,8 @@ export default function ProductVisual({
 }) {
   const productName = name ?? product?.name ?? "Jagermeister";
   const productCategory = category ?? (product ? nameOf(product.category) : "");
+  const tints = ["hue-rotate-0","hue-rotate-[18deg]","hue-rotate-[-14deg]","saturate-125","brightness-110","contrast-105"];
+  const tint = tints[[...productName].reduce((a,c)=>a+c.charCodeAt(0),0)%tints.length];
   return (
     <div
       className={`relative isolate overflow-hidden bg-[#04170d] ${className}`}
@@ -54,7 +56,7 @@ export default function ProductVisual({
         alt=""
         fill
         sizes="(max-width: 640px) 100vw, (max-width: 1024px) 50vw, 33vw"
-        className="object-contain p-2 transition duration-500 group-hover:scale-[1.03] motion-reduce:transition-none motion-reduce:group-hover:scale-100"
+        className={`object-contain p-2 transition ${tint} duration-500 group-hover:scale-[1.03] motion-reduce:transition-none motion-reduce:group-hover:scale-100`}
       />
     </div>
   );
@@ -85,11 +87,11 @@ export function LoungeVisual({ className = "" }: { className?: string }) {
       aria-label="Jagermeister 4 dung tích tại HoLe The Spirits"
     >
       <Image
-        src="/images/products/four-sizes.webp"
+        src="/images/products/party-banner.webp"
         alt=""
         fill
         sizes="(max-width: 1024px) 100vw, 50vw"
-        className="object-contain"
+        className="object-cover"
       />
     </div>
   );

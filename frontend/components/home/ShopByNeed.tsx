@@ -16,7 +16,7 @@ const NEEDS = [
   },
   {
     icon: Gift,
-    title: "Tặng người mê spirits",
+    title: "Tặng người mê rượu",
     desc: "Chai thảo mộc cá tính cho người thích vị đậm. Ghi lời chúc vào ghi chú đơn, shop hỗ trợ gửi kèm.",
     recommend: "Gợi ý: chai 700ml",
   },
@@ -51,11 +51,11 @@ export default function ShopByNeed() {
                 <span className="flex size-13 items-center justify-center rounded-2xl bg-orange-500/15 p-3 text-orange-400 transition group-hover:bg-orange-500 group-hover:text-black">
                   <n.icon className="size-7" aria-hidden />
                 </span>
-                <h3 className="mt-5 text-xl font-extrabold tracking-tight text-white uppercase">
+                <h3 className="mt-5 truncate text-lg font-extrabold tracking-tight whitespace-nowrap text-white uppercase">
                   {n.title}
                 </h3>
-                <p className="mt-2 flex-1 text-sm leading-relaxed text-emerald-100/65">{n.desc}</p>
-                <p className="mt-4 text-sm font-bold text-orange-400">{n.recommend}</p>
+                <p className="mt-3 flex-1 text-sm leading-relaxed text-emerald-100/65">{n.desc}</p>
+                <p className="mt-5 text-sm font-bold text-orange-400">{n.recommend}</p>
                 <span className="mt-3 inline-flex items-center gap-1.5 text-sm font-semibold text-emerald-100/80 group-hover:text-orange-300">
                   Chọn ngay <ArrowRight className="size-4 transition group-hover:translate-x-1 motion-reduce:transition-none" aria-hidden />
                 </span>

@@ -59,10 +59,10 @@ export default function Footer() {
 
           <div>
             <h3 className="text-[11px] font-semibold tracking-[0.42em] text-orange-400 uppercase">Hệ thống cửa hàng</h3>
-            <ul className="mt-6 grid gap-4 sm:grid-cols-3">
+            <ul className="mt-6 grid items-stretch gap-4 sm:grid-cols-3">
               {STORES.map((store) => (
                 <li key={store.mapsUrl} className="flex h-full flex-col rounded-3xl border border-white/10 bg-white/[0.03] p-5">
-                  <p className="flex min-h-12 gap-2 font-semibold text-white"><MapPin className="mt-0.5 size-4 shrink-0 text-orange-400" aria-hidden />{store.name}</p>
+                  <p className="flex min-h-[3.5rem] gap-2 leading-snug font-semibold text-white"><MapPin className="mt-0.5 size-4 shrink-0 text-orange-400" aria-hidden />{store.name}</p>
                   <p className="mt-2 min-h-10 text-sm leading-relaxed font-light text-emerald-50/60">{store.area}</p>
                   <a href={phoneHref(store.phone)} className="mt-auto flex items-center gap-2 pt-4 font-semibold text-orange-300 transition hover:text-orange-200">
                     <Phone className="size-4" aria-hidden /> {store.phone}

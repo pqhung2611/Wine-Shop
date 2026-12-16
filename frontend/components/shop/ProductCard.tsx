@@ -55,7 +55,7 @@ export default function ProductCard({
         />
       </div>
 
-      <div className="flex flex-1 flex-col p-5">
+      <div className="flex flex-1 flex-col p-6">
         {brand && brand !== product.name && (
           <p className="text-xs font-semibold tracking-[0.2em] text-orange-400 uppercase">{brand}</p>
         )}
@@ -75,7 +75,7 @@ export default function ProductCard({
               >
                 {variants.map((v) => (
                   <option key={v.id} value={v.id}>
-                    {v.volume_ml ? `${v.volume_ml} ml` : (v.sku ?? `Biến thể ${v.id}`)} —{" "}
+                    {v.volume_ml ? `${v.volume_ml} ml` : "Tiêu chuẩn"} —{" "}
                     {formatVND(v.sale_price)}
                   </option>
                 ))}
@@ -93,7 +93,7 @@ export default function ProductCard({
                   ? "Giá theo menu"
                   : variant?.volume_ml
                     ? `${variant.volume_ml} ml`
-                    : (variant?.sku ?? "")}
+                    : ""}
               </p>
             </div>
           </div>
