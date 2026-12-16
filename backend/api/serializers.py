@@ -1,0 +1,633 @@
+"""DRF serializers for public catalog/order and staff admin endpoints."""
+
+import re
+from decimal import Decimal
+
+from drf_spectacular.utils import extend_schema_field
+from rest_framework import serializers
+
+from apps.catalog.models import Brand, Category, Product, ProductImage, ProductVariant
+from apps.inventory.models import StockAdjustment
+from apps.orders.models import Order, OrderItem
+from apps.customer.models import Customer
+from apps.purchase.models import Purchase
+from apps.system.models import MoneyBagTransaction
+from apps.transfer.models import Transfer
+
+PHONE_RE = re.compile(r"^\+?[0-9\s.\-()]{8,20}$")
+
+
+def normalize_phone(value):
+    return re.sub(r"[\s.\-()]", "", (value or "").strip())
+
+
+class CategorySerializer(serializers.ModelSerializer):
+    parent_id = serializers.IntegerField(read_only=True)
+
+    class Meta:
+        model = Category
+        fields = ["id", "parent_id", "code", "name", "slug", "description",
+                  "image_url", "meta_title", "meta_description", "sort_order",
+                  "is_active"]
+
+
+class BrandSerializer(serializers.ModelSerializer):
+    country_code = serializers.CharField(source="country.code", read_only=True, default=None)
+    country_name = serializers.CharField(source="country.name", read_only=True, default=None)
+
+    class Meta:
+        model = Brand
+        fields = ["id", "code", "name", "slug", "manufacturer_name",
+                  "country_id", "country_code", "country_name", "website",
+                  "logo_url", "description", "meta_title", "meta_description",
+                  "founded_year", "is_featured", "is_active"]
+
+
+class ProductImageSerializer(serializers.ModelSerializer):
+    image_type_code = serializers.CharField(
+        source="image_type.code", read_only=True, default=None)
+
+    class Meta:
+        model = ProductImage
+        fields = ["id", "product_variant_id", "image_url", "title", "alt_text",
+                  "caption", "image_type_code", "display_order", "is_thumbnail"]
+
+
+class ProductVariantSerializer(serializers.ModelSerializer):
+    unit_code = serializers.CharField(source="unit.code", read_only=True, default=None)
+    unit_name = serializers.CharField(source="unit.name", read_only=True, default=None)
+    status_code = serializers.CharField(source="status.code", read_only=True, default=None)
+    images = ProductImageSerializer(many=True, read_only=True)
+
+    class Meta:
+        model = ProductVariant
+        fields = ["id", "product_id", "sku", "barcode", "volume_ml",
+                  "unit_id", "unit_code", "unit_name", "sale_price",
+                  "compare_price", "weight_gram", "is_default", "status_code",
+                  "sort_order", "is_active", "images"]
+
+
+class ProductSerializer(serializers.ModelSerializer):
+    category_code = serializers.CharField(source="category.code", read_only=True)
+    category_name = serializers.CharField(source="category.name", read_only=True)
+    brand_code = serializers.CharField(source="brand.code", read_only=True)
+    brand_name = serializers.CharField(source="brand.name", read_only=True)
+    origin_country_code = serializers.CharField(
+        source="origin_country.code", read_only=True, default=None)
+    status_code = serializers.CharField(source="status.code", read_only=True, default=None)
+    variants = ProductVariantSerializer(many=True, read_only=True)
+    images = serializers.SerializerMethodField()
+
+    class Meta:
+        model = Product
+        fields = ["id", "category_id", "category_code", "category_name",
+                  "brand_id", "brand_code", "brand_name", "code", "name",
+                  "slug", "short_description", "description",
+                  "origin_country_id", "origin_country_code",
+                  "alcohol_percentage", "meta_title", "meta_description",
+                  "status_code", "is_featured", "variants", "images"]
+
+    @extend_schema_field(ProductImageSerializer(many=True))
+    def get_images(self, obj):
+        images = []
+        for variant in obj.variants.all():
+            images.extend(variant.images.all())
+        images.sort(key=lambda i: (not i.is_thumbnail, i.display_order, i.id))
+        return ProductImageSerializer(images, many=True).data
+
+
+class OrderItemSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = OrderItem
+        fields = ["id", "product_variant_id", "sku_snapshot",
+                  "product_name_snapshot", "quantity", "unit_price",
+                  "discount_amount", "subtotal", "points_earned", "note"]
+
+
+class OrderSerializer(serializers.ModelSerializer):
+    status_code = serializers.CharField(source="order_status.code", read_only=True)
+    status_name = serializers.CharField(source="order_status.name", read_only=True)
+    source_code = serializers.CharField(
+        source="order_source.code", read_only=True, default=None)
+    items = OrderItemSerializer(many=True, read_only=True)
+    # Excel Sales Master flags: CHỐT ĐƠN / ĐÃ GIAO / ĐÃ CHUYỂN QUỸ.
+    is_confirmed = serializers.SerializerMethodField()
+    is_delivered = serializers.SerializerMethodField()
+    is_cash_remitted = serializers.SerializerMethodField()
+    flags = serializers.SerializerMethodField()
+    cash_holder_id = serializers.IntegerField(
+        source="cash_collector_staff_id", read_only=True)
+    points_earned = serializers.SerializerMethodField()
+
+    @extend_schema_field(serializers.BooleanField())
+    def get_is_confirmed(self, obj):
+        return obj.order_status.code in (
+            "CONFIRMED", "PREPARING", "SHIPPING", "DELIVERED", "COMPLETED")
+
+    @extend_schema_field(serializers.BooleanField())
+    def get_is_delivered(self, obj):
+        return obj.order_status.code in ("DELIVERED", "COMPLETED")
+
+    @extend_schema_field(serializers.BooleanField())
+    def get_is_cash_remitted(self, obj):
+        return obj.cash_remitted_at is not None
+
+    @extend_schema_field(serializers.DictField())
+    def get_flags(self, obj):
+        return {"chot_don": self.get_is_confirmed(obj),
+                "da_giao": self.get_is_delivered(obj),
+                "da_chuyen_quy": self.get_is_cash_remitted(obj)}
+
+    @extend_schema_field(serializers.IntegerField())
+    def get_points_earned(self, obj):
+        return sum(item.points_earned for item in obj.items.all())
+
+    class Meta:
+        model = Order
+        fields = ["id", "order_no", "customer_id", "status_code", "status_name",
+                  "source_code", "customer_name", "customer_phone",
+                  "shipping_receiver_name", "shipping_receiver_phone",
+                  "shipping_address", "order_date", "delivery_date",
+                  "sale_staff_id", "delivery_staff_id",
+                  "cash_collector_staff_id", "cash_holder_id",
+                  "is_confirmed", "is_delivered", "is_cash_remitted",
+                  "cash_remitted_at", "batch_code", "flags", "points_earned",
+                  "product_subtotal",
+                  "discount_amount", "product_total", "shipping_fee",
+                  "order_total", "customer_note", "internal_note",
+                  "is_active", "created_at", "updated_at", "items"]
+
+
+class PublicOrderItemInputSerializer(serializers.Serializer):
+    # Accept a few id aliases; any client-sent price fields are accepted and
+    # deliberately ignored — pricing is always computed server-side.
+    product_variant_id = serializers.IntegerField(required=False)
+    variant_id = serializers.IntegerField(required=False)
+    id = serializers.IntegerField(required=False)
+    quantity = serializers.DecimalField(max_digits=10, decimal_places=2,
+                                        min_value=Decimal("0.01"),
+                                        max_value=Decimal("9999"))
+    unit_price = serializers.DecimalField(max_digits=14, decimal_places=2,
+                                          required=False, write_only=True)
+    sale_price = serializers.DecimalField(max_digits=14, decimal_places=2,
+                                          required=False, write_only=True)
+    price = serializers.DecimalField(max_digits=14, decimal_places=2,
+                                     required=False, write_only=True)
+    subtotal = serializers.DecimalField(max_digits=14, decimal_places=2,
+                                        required=False, write_only=True)
+
+    def validate(self, attrs):
+        variant_id = (attrs.get("product_variant_id") or attrs.get("variant_id")
+                      or attrs.get("id"))
+        if not variant_id:
+            raise serializers.ValidationError(
+                {"product_variant_id": "This field is required."})
+        attrs["resolved_variant_id"] = variant_id
+        return attrs
+
+
+class PublicOrderCreateSerializer(serializers.Serializer):
+    customer_name = serializers.CharField(max_length=200, required=False)
+    full_name = serializers.CharField(max_length=200, required=False)
+    name = serializers.CharField(max_length=200, required=False)
+    customer_phone = serializers.CharField(max_length=20, required=False)
+    phone = serializers.CharField(max_length=20, required=False)
+    customer_email = serializers.EmailField(required=False, allow_blank=True)
+    email = serializers.EmailField(required=False, allow_blank=True)
+    shipping_receiver_name = serializers.CharField(max_length=200, required=False)
+    receiver_name = serializers.CharField(max_length=200, required=False)
+    shipping_receiver_phone = serializers.CharField(max_length=20, required=False)
+    receiver_phone = serializers.CharField(max_length=20, required=False)
+    shipping_address = serializers.CharField(required=False)
+    address = serializers.CharField(required=False)
+    customer_note = serializers.CharField(required=False, allow_blank=True)
+    note = serializers.CharField(required=False, allow_blank=True)
+    items = PublicOrderItemInputSerializer(many=True)
+    # Honeypot: real users never fill these hidden fields.
+    website = serializers.CharField(required=False, allow_blank=True, write_only=True)
+    honeypot = serializers.CharField(required=False, allow_blank=True, write_only=True)
+    company_website = serializers.CharField(required=False, allow_blank=True,
+                                            write_only=True)
+    captcha_token = serializers.CharField(required=False, allow_blank=True,
+                                          write_only=True)
+    turnstile_token = serializers.CharField(required=False, allow_blank=True,
+                                            write_only=True)
+    # Accepted-and-ignored client totals (server recomputes everything).
+    order_total = serializers.DecimalField(max_digits=14, decimal_places=2,
+                                           required=False, write_only=True)
+    batch_code = serializers.CharField(max_length=50, required=False,
+                                       allow_blank=True, allow_null=True)
+    batch = serializers.CharField(max_length=50, required=False,
+                                  allow_blank=True)
+    shipping_fee = serializers.DecimalField(max_digits=14, decimal_places=2,
+                                            required=False, write_only=True)
+    discount_amount = serializers.DecimalField(max_digits=14, decimal_places=2,
+                                               required=False, write_only=True)
+
+    def validate(self, attrs):
+        def pick(*keys):
+            for key in keys:
+                value = attrs.get(key)
+                if value not in (None, ""):
+                    return value.strip() if isinstance(value, str) else value
+            return None
+
+        if pick("website", "honeypot", "company_website"):
+            raise serializers.ValidationError({"detail": "Invalid submission."})
+        resolved = {
+            "customer_name": pick("customer_name", "full_name", "name"),
+            "customer_phone": pick("customer_phone", "phone"),
+            "customer_email": pick("customer_email", "email"),
+            "shipping_receiver_name": pick("shipping_receiver_name", "receiver_name"),
+            "shipping_receiver_phone": pick("shipping_receiver_phone", "receiver_phone"),
+            "shipping_address": pick("shipping_address", "address"),
+            "customer_note": pick("customer_note", "note"),
+            "items": attrs.get("items") or [],
+            "captcha_token": pick("captcha_token", "turnstile_token"),
+        }
+        errors = {}
+        if not resolved["customer_name"]:
+            errors["customer_name"] = "This field is required."
+        if not resolved["customer_phone"]:
+            errors["customer_phone"] = "This field is required."
+        elif not PHONE_RE.match(resolved["customer_phone"]):
+            errors["customer_phone"] = "Enter a valid phone number."
+        if not resolved["shipping_address"]:
+            errors["shipping_address"] = "This field is required."
+        if not resolved["items"]:
+            errors["items"] = "At least one item is required."
+        receiver_phone = resolved["shipping_receiver_phone"]
+        if receiver_phone and not PHONE_RE.match(receiver_phone):
+            errors["shipping_receiver_phone"] = "Enter a valid phone number."
+        if errors:
+            raise serializers.ValidationError(errors)
+        resolved["customer_phone"] = normalize_phone(resolved["customer_phone"])
+        resolved["shipping_receiver_name"] = (
+            resolved["shipping_receiver_name"] or resolved["customer_name"])
+        resolved["shipping_receiver_phone"] = normalize_phone(
+            receiver_phone or resolved["customer_phone"])
+        attrs["resolved"] = resolved
+        return attrs
+
+
+class LoginSerializer(serializers.Serializer):
+    username = serializers.CharField(max_length=100)
+    password = serializers.CharField(write_only=True, trim_whitespace=False)
+
+
+class UserSerializer(serializers.Serializer):
+    id = serializers.IntegerField(read_only=True)
+    username = serializers.CharField(read_only=True)
+    full_name = serializers.SerializerMethodField()
+    staff_id = serializers.IntegerField(read_only=True)
+    staff_code = serializers.CharField(source="staff.staff_code", read_only=True,
+                                       default=None)
+    position_code = serializers.CharField(
+        source="staff.staff_position.code", read_only=True, default=None)
+    status_code = serializers.CharField(source="user_status.code", read_only=True,
+                                        default=None)
+    is_staff = serializers.BooleanField(read_only=True)
+    is_superuser = serializers.BooleanField(read_only=True)
+    must_change_password = serializers.BooleanField(read_only=True)
+    last_login_at = serializers.DateTimeField(source="last_login", read_only=True)
+
+    @extend_schema_field(serializers.CharField())
+    def get_full_name(self, obj):
+        return obj.get_full_name()
+
+
+class AdminOrderUpdateSerializer(serializers.Serializer):
+    status_code = serializers.CharField(max_length=30, required=False)
+    order_status_id = serializers.IntegerField(required=False)
+    internal_note = serializers.CharField(required=False, allow_blank=True)
+    note = serializers.CharField(required=False, allow_blank=True)
+    delivery_date = serializers.DateTimeField(required=False, allow_null=True)
+    sale_staff_id = serializers.IntegerField(required=False, allow_null=True)
+    delivery_staff_id = serializers.IntegerField(required=False, allow_null=True)
+    cash_collector_staff_id = serializers.IntegerField(required=False,
+                                                       allow_null=True)
+    cash_holder_id = serializers.IntegerField(required=False, allow_null=True)
+    batch_code = serializers.CharField(max_length=50, required=False,
+                                       allow_blank=True, allow_null=True)
+    batch = serializers.CharField(max_length=50, required=False,
+                                  allow_blank=True)
+    shipping_fee = serializers.DecimalField(
+        max_digits=14, decimal_places=2, min_value=Decimal("0"),
+        required=False)
+    # Excel flags (either naming accepted).
+    chot_don = serializers.BooleanField(required=False)
+    is_confirmed = serializers.BooleanField(required=False)
+    da_giao = serializers.BooleanField(required=False)
+    is_delivered = serializers.BooleanField(required=False)
+    da_chuyen_quy = serializers.BooleanField(required=False)
+    is_cash_remitted = serializers.BooleanField(required=False)
+
+
+class PurchaseItemInputSerializer(serializers.Serializer):
+    product_variant_id = serializers.IntegerField(required=False)
+    variant_id = serializers.IntegerField(required=False)
+    quantity = serializers.DecimalField(max_digits=12, decimal_places=2,
+                                        min_value=Decimal("0.01"))
+    unit_cost = serializers.DecimalField(max_digits=14, decimal_places=2,
+                                         min_value=Decimal("0"))
+    discount_amount = serializers.DecimalField(
+        max_digits=14, decimal_places=2, min_value=Decimal("0"),
+        required=False, default=Decimal("0"))
+
+    def validate(self, attrs):
+        variant_id = attrs.get("product_variant_id") or attrs.get("variant_id")
+        if not variant_id:
+            raise serializers.ValidationError(
+                {"product_variant_id": "This field is required."})
+        attrs["resolved_variant_id"] = variant_id
+        return attrs
+
+
+class PurchaseCreateSerializer(serializers.Serializer):
+    supplier_id = serializers.IntegerField()
+    warehouse_id = serializers.IntegerField()
+    items = PurchaseItemInputSerializer(many=True)
+    status_code = serializers.CharField(max_length=30, required=False)
+    batch_code = serializers.CharField(max_length=50, required=False,
+                                       allow_blank=True)
+    batch = serializers.CharField(max_length=50, required=False,
+                                  allow_blank=True)
+    purchase_staff_id = serializers.IntegerField(required=False,
+                                                 allow_null=True)
+    is_cash_returned = serializers.BooleanField(required=False)
+    da_chuyen_lai = serializers.BooleanField(required=False)
+    purchase_date = serializers.DateTimeField(required=False)
+    received_date = serializers.DateTimeField(required=False, allow_null=True)
+    note = serializers.CharField(required=False, allow_blank=True)
+
+    def validate_items(self, value):
+        if not value:
+            raise serializers.ValidationError("At least one item is required.")
+        return value
+
+
+class PurchaseSerializer(serializers.ModelSerializer):
+    status_code = serializers.CharField(source="purchase_status.code",
+                                        read_only=True)
+    is_cash_returned = serializers.SerializerMethodField()
+    items = serializers.SerializerMethodField()
+
+    @extend_schema_field(serializers.BooleanField())
+    def get_is_cash_returned(self, obj):
+        return obj.cash_returned_at is not None
+
+    class Meta:
+        model = Purchase
+        fields = ["id", "purchase_no", "supplier_id", "warehouse_id",
+                  "purchase_staff_id", "status_code", "inventory_transaction_id",
+                  "supplier_name_snapshot", "warehouse_name_snapshot",
+                  "purchase_date", "received_date", "total_amount",
+                  "batch_code", "cash_returned_at", "is_cash_returned",
+                  "note", "created_at", "items"]
+
+    @extend_schema_field(serializers.ListField(child=serializers.DictField()))
+    def get_items(self, obj):
+        return [{
+            "id": item.id,
+            "product_variant_id": item.product_variant_id,
+            "sku_snapshot": item.sku_snapshot,
+            "product_name_snapshot": item.product_name_snapshot,
+            "quantity": str(item.quantity),
+            "unit_cost": str(item.unit_cost),
+            "discount_amount": str(item.discount_amount),
+            "subtotal": str(item.subtotal),
+        } for item in obj.items.all()]
+
+
+class AdjustmentItemInputSerializer(serializers.Serializer):
+    product_variant_id = serializers.IntegerField(required=False)
+    variant_id = serializers.IntegerField(required=False)
+    actual_quantity = serializers.DecimalField(max_digits=12, decimal_places=2,
+                                               min_value=Decimal("0"))
+
+    def validate(self, attrs):
+        variant_id = attrs.get("product_variant_id") or attrs.get("variant_id")
+        if not variant_id:
+            raise serializers.ValidationError(
+                {"product_variant_id": "This field is required."})
+        attrs["resolved_variant_id"] = variant_id
+        return attrs
+
+
+class AdjustmentCreateSerializer(serializers.Serializer):
+    warehouse_id = serializers.IntegerField()
+    adjustment_reason_id = serializers.IntegerField(required=False)
+    reason_code = serializers.CharField(max_length=30, required=False)
+    items = AdjustmentItemInputSerializer(many=True)
+    note = serializers.CharField(required=False, allow_blank=True)
+
+    def validate_items(self, value):
+        if not value:
+            raise serializers.ValidationError("At least one item is required.")
+        return value
+
+
+class StockAdjustmentSerializer(serializers.ModelSerializer):
+    reason_code = serializers.CharField(source="adjustment_reason.code",
+                                        read_only=True)
+    items = serializers.SerializerMethodField()
+
+    class Meta:
+        model = StockAdjustment
+        fields = ["id", "adjustment_no", "warehouse_id", "adjustment_staff_id",
+                  "reason_code", "inventory_transaction_id", "adjustment_date",
+                  "note", "created_at", "items"]
+
+    @extend_schema_field(serializers.ListField(child=serializers.DictField()))
+    def get_items(self, obj):
+        return [{
+            "id": item.id,
+            "product_variant_id": item.product_variant_id,
+            "sku_snapshot": item.sku_snapshot,
+            "product_name_snapshot": item.product_name_snapshot,
+            "system_quantity": str(item.system_quantity),
+            "actual_quantity": str(item.actual_quantity),
+            "adjustment_quantity": str(item.adjustment_quantity),
+        } for item in obj.items.all()]
+
+
+class InventoryRowSerializer(serializers.Serializer):
+    id = serializers.IntegerField(read_only=True)
+    warehouse_id = serializers.IntegerField(read_only=True)
+    warehouse_code = serializers.CharField(source="warehouse.warehouse_code",
+                                           read_only=True)
+    warehouse_name = serializers.CharField(source="warehouse.warehouse_name",
+                                           read_only=True)
+    product_variant_id = serializers.IntegerField(read_only=True)
+    sku = serializers.CharField(source="product_variant.sku", read_only=True)
+    product_id = serializers.IntegerField(source="product_variant.product_id",
+                                         read_only=True)
+    product_name = serializers.CharField(source="product_variant.product.name",
+                                         read_only=True)
+    quantity = serializers.DecimalField(max_digits=12, decimal_places=2,
+                                        read_only=True)
+    stock_alert = serializers.IntegerField(source="product_variant.stock_alert",
+                                           read_only=True)
+    updated_at = serializers.DateTimeField(read_only=True)
+
+
+class HealthSerializer(serializers.Serializer):
+    status = serializers.CharField(read_only=True)
+    service = serializers.CharField(read_only=True)
+    time = serializers.DateTimeField(read_only=True)
+
+
+class CsrfSerializer(serializers.Serializer):
+    csrf_token = serializers.CharField(read_only=True)
+
+
+class SalesReportSerializer(serializers.Serializer):
+    period = serializers.CharField(read_only=True)
+    date_from = serializers.DateField(read_only=True)
+    date_to = serializers.DateField(read_only=True)
+    totals = serializers.DictField(read_only=True)
+    by_product = serializers.ListField(read_only=True)
+    by_status = serializers.ListField(read_only=True)
+
+
+class PurchaseUpdateSerializer(serializers.Serializer):
+    status_code = serializers.CharField(max_length=30, required=False)
+    batch_code = serializers.CharField(max_length=50, required=False,
+                                       allow_blank=True, allow_null=True)
+    batch = serializers.CharField(max_length=50, required=False,
+                                  allow_blank=True)
+    note = serializers.CharField(required=False, allow_blank=True)
+    is_cash_returned = serializers.BooleanField(required=False)
+    da_chuyen_lai = serializers.BooleanField(required=False)
+    purchase_staff_id = serializers.IntegerField(required=False,
+                                                 allow_null=True)
+
+
+class TransferItemInputSerializer(serializers.Serializer):
+    product_variant_id = serializers.IntegerField(required=False)
+    variant_id = serializers.IntegerField(required=False)
+    quantity = serializers.DecimalField(max_digits=12, decimal_places=2,
+                                        min_value=Decimal("0.01"))
+
+    def validate(self, attrs):
+        variant_id = attrs.get("product_variant_id") or attrs.get("variant_id")
+        if not variant_id:
+            raise serializers.ValidationError(
+                {"product_variant_id": "This field is required."})
+        attrs["resolved_variant_id"] = variant_id
+        return attrs
+
+
+class TransferCreateSerializer(serializers.Serializer):
+    # Chia hàng is by person in Excel: either warehouse ids or staff ids
+    # (resolved to each staff member's default/person warehouse).
+    source_warehouse_id = serializers.IntegerField(required=False,
+                                                   allow_null=True)
+    destination_warehouse_id = serializers.IntegerField(required=False,
+                                                        allow_null=True)
+    from_staff_id = serializers.IntegerField(required=False, allow_null=True)
+    to_staff_id = serializers.IntegerField(required=False, allow_null=True)
+    source_staff_id = serializers.IntegerField(required=False,
+                                               allow_null=True)
+    destination_staff_id = serializers.IntegerField(required=False,
+                                                    allow_null=True)
+    items = TransferItemInputSerializer(many=True)
+    reason_code = serializers.CharField(max_length=30, required=False)
+    transfer_reason_id = serializers.IntegerField(required=False)
+    received_staff_id = serializers.IntegerField(required=False,
+                                                 allow_null=True)
+    transfer_date = serializers.DateTimeField(required=False)
+    note = serializers.CharField(required=False, allow_blank=True)
+
+    def validate(self, attrs):
+        if (attrs.get("source_warehouse_id")
+                and attrs.get("source_warehouse_id")
+                == attrs.get("destination_warehouse_id")):
+            raise serializers.ValidationError(
+                {"destination_warehouse_id":
+                 "Source and destination warehouses must differ."})
+        if not attrs.get("items"):
+            raise serializers.ValidationError(
+                {"items": "At least one item is required."})
+        return attrs
+
+
+class TransferSerializer(serializers.ModelSerializer):
+    status_code = serializers.CharField(source="transfer_status.code",
+                                        read_only=True)
+    reason_code = serializers.CharField(source="transfer_reason.code",
+                                        read_only=True, default=None)
+    items = serializers.SerializerMethodField()
+
+    class Meta:
+        model = Transfer
+        fields = ["id", "transfer_no", "source_warehouse_id",
+                  "destination_warehouse_id", "transfer_staff_id",
+                  "received_staff_id", "reason_code", "status_code",
+                  "inventory_transaction_id",
+                  "source_warehouse_snapshot",
+                  "destination_warehouse_snapshot", "transfer_date",
+                  "note", "created_at", "items"]
+
+    @extend_schema_field(serializers.ListField(
+        child=serializers.DictField()))
+    def get_items(self, obj):
+        return [{
+            "id": item.id,
+            "product_variant_id": item.product_variant_id,
+            "sku_snapshot": item.sku_snapshot,
+            "product_name_snapshot": item.product_name_snapshot,
+            "quantity": str(item.quantity),
+        } for item in obj.items.all()]
+
+
+class MoneyBagTransactionSerializer(serializers.ModelSerializer):
+    from_staff_name = serializers.CharField(source="from_staff.full_name",
+                                            read_only=True, default=None)
+    to_staff_name = serializers.CharField(source="to_staff.full_name",
+                                          read_only=True, default=None)
+
+    class Meta:
+        model = MoneyBagTransaction
+        fields = ["id", "transaction_no", "transaction_type", "amount",
+                  "from_staff_id", "from_staff_name", "to_staff_id",
+                  "to_staff_name", "transaction_date", "note", "created_at"]
+
+
+class MoneyBagCreateSerializer(serializers.Serializer):
+    transaction_type = serializers.ChoiceField(
+        choices=["CAPITAL", "WITHDRAWAL", "FUND_TRANSFER"])
+    amount = serializers.DecimalField(max_digits=14, decimal_places=2,
+                                      min_value=Decimal("0.01"))
+    from_staff_id = serializers.IntegerField(required=False, allow_null=True)
+    to_staff_id = serializers.IntegerField(required=False, allow_null=True)
+    transaction_date = serializers.DateTimeField(required=False)
+    note = serializers.CharField(required=False, allow_blank=True)
+
+    def validate(self, attrs):
+        if (attrs["transaction_type"] == "FUND_TRANSFER"
+                and not attrs.get("from_staff_id")):
+            raise serializers.ValidationError(
+                {"from_staff_id":
+                 "Required for FUND_TRANSFER (chuyển quỹ)."})
+        return attrs
+
+
+class CustomerSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = Customer
+        fields = ["id", "customer_code", "full_name", "phone", "email",
+                  "total_orders", "total_spent", "loyalty_points",
+                  "last_order_at", "is_active", "created_at"]
+
+
+class RedeemPointsSerializer(serializers.Serializer):
+    points = serializers.IntegerField(min_value=1)
+    product_variant_id = serializers.IntegerField(required=False,
+                                                  allow_null=True)
+    variant_id = serializers.IntegerField(required=False, allow_null=True)
+    quantity = serializers.DecimalField(max_digits=10, decimal_places=2,
+                                        min_value=Decimal("0.01"),
+                                        required=False,
+                                        default=Decimal("1"))
+    note = serializers.CharField(required=False, allow_blank=True)

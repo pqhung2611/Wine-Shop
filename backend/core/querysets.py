@@ -3,54 +3,45 @@ from django.utils import timezone
 
 
 class BaseQuerySet(models.QuerySet):
-    """
-    Base QuerySet providing common filtering
-    and soft delete operations.
-    """
+    """QuerySet helpers based on the design's deleted_at soft-delete."""
 
-    def active(self):
-        return self.filter(
-            is_active=True,
-            is_deleted=False,
-        )
-
-    def inactive(self):
-        return self.filter(
-            is_active=False,
-            is_deleted=False,
-        )
+    def _has_field(self, name):
+        return any(f.name == name for f in self.model._meta.get_fields())
 
     def alive(self):
-        return self.filter(
-            is_deleted=False,
-        )
+        if self._has_field("deleted_at"):
+            return self.filter(deleted_at__isnull=True)
+        return self.all()
 
     def deleted(self):
-        return self.filter(
-            is_deleted=True,
-        )
+        if self._has_field("deleted_at"):
+            return self.filter(deleted_at__isnull=False)
+        return self.none()
+
+    def active(self):
+        qs = self.alive()
+        if self._has_field("is_active"):
+            qs = qs.filter(is_active=True)
+        return qs
+
+    def inactive(self):
+        qs = self.alive()
+        if self._has_field("is_active"):
+            qs = qs.filter(is_active=False)
+        return qs
 
     def created_today(self):
-        today = timezone.localdate()
-        return self.filter(created_at__date=today)
+        return self.filter(created_at__date=timezone.localdate())
 
     def created_this_month(self):
         today = timezone.localdate()
-        return self.filter(
-            created_at__year=today.year,
-            created_at__month=today.month,
-        )
+        return self.filter(created_at__year=today.year, created_at__month=today.month)
 
-    # Xóa mềm (.soft_delete()), Xóa thật (.delete())  
-    def soft_delete(self):
-        return self.update(
-            is_deleted=True,
-            deleted_at=timezone.now(),
-        )
+    def soft_delete(self, user=None):
+        updates = {"deleted_at": timezone.now()}
+        if user is not None and getattr(user, "pk", None) and self._has_field("deleted_by"):
+            updates["deleted_by"] = user
+        return self.update(**updates)
 
     def restore(self):
-        return self.update(
-            is_deleted=False,
-            deleted_at=None,
-            deleted_by=None,
-        )
+        return self.update(deleted_at=None, deleted_by=None)

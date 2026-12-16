@@ -1,3 +1,1 @@
-from django.shortcuts import render
-
-# Create your views here.
+"""Views for orders; HTTP API lives in the top-level api package."""

@@ -1,36 +1,44 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# HoLe The Spirits — Frontend
 
-## Getting Started
+Next.js 16 / React 19 / TypeScript / Tailwind CSS 4 storefront + admin for
+HoLe The Spirits. Conversion-focused single-hero-product layout (Jägermeister
+20ml / 200ml Limited / 700ml / 1000ml + Combo 1–6) in black + deep forest green + orange, ice-cold -18°C /
+56-herbs identity, original SVG stag mark and bottle illustration (no
+third-party brand images or copied site content). Animations via
+framer-motion, respecting `prefers-reduced-motion`.
 
-First, run the development server:
+## Routes
+
+| Route          | Description                                                                 |
+| -------------- | --------------------------------------------------------------------------- |
+| `/`            | Storefront: 18+ age gate, hero, categories, product grid, cart + checkout |
+| `/admin/login` | Admin sign-in (session cookie via backend)                                  |
+| `/admin`       | Dashboard: orders, inventory, purchases, sales report                       |
+
+## Configuration
+
+Copy `.env.example` to `.env.local` and set the backend API base URL:
 
 ```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
+NEXT_PUBLIC_API_URL=http://localhost:8000/api
+# Quick-contact overrides (defaults: Zalo zalo.me/0945814050,
+# phones 0945.814.050 / 0962.894.967 / 0343.497.924):
+# NEXT_PUBLIC_ZALO_URL=https://zalo.me/0945814050
+# NEXT_PUBLIC_CONTACT_PHONE=0945.814.050
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+If the API is unreachable or returns no products, the storefront shows
+the shop's real printed menu (Jägermeister variants, Combo 1–6, Gift Box
+1–10, Special, Mix, Accessories) with menu prices; menu photos live in
+`public/images/menu/` and are shown in a lightbox section. Ordering sample
+items stays blocked until the backend catalogue loads. All API calls use `credentials: "include"`; when a
+`csrftoken` cookie is present it is forwarded as `X-CSRFToken` on mutations.
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+## Develop
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
-
-## Learn More
-
-To learn more about Next.js, take a look at the following resources:
-
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
-
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
-
-## Deploy on Vercel
-
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
-
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+```bash
+npm install
+npm run dev     # http://localhost:3000
+npm run lint
+npm run build
+```

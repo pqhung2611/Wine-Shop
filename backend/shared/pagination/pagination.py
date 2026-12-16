@@ -6,30 +6,19 @@ from shared.responses.responses import ApiResponse
 
 
 class StandardPagination(PageNumberPagination):
-    """
-    Standard pagination for all list APIs.
-    """
-
     page_size = 20
-
     page_size_query_param = "page_size"
-
     max_page_size = 100
 
     def get_paginated_response(self, data):
+        page_size = self.get_page_size(self.request) or self.page_size
+        count = self.page.paginator.count
         pagination = {
             "page": self.page.number,
-            "page_size": self.get_page_size(self.request),
-            "total_records": self.page.paginator.count,
-            "total_pages": math.ceil(
-                self.page.paginator.count
-                / self.get_page_size(self.request)
-            ),
+            "page_size": page_size,
+            "total_records": count,
+            "total_pages": math.ceil(count / page_size) if count else 0,
             "has_next": self.page.has_next(),
             "has_previous": self.page.has_previous(),
         }
-
-        return ApiResponse.success(
-            data=data,
-            pagination=pagination,
-        )
+        return ApiResponse.success(data=data, pagination=pagination)

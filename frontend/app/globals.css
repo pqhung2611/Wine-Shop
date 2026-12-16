@@ -117,6 +117,36 @@
   --sidebar-ring: oklch(0.556 0 0);
 }
 
+/* HoLe The Spirits theme: black / deep forest green + Jägermeister-style orange (dark only). */
+:root,
+.dark {
+  --background: oklch(0.16 0.04 155);
+  --foreground: oklch(0.96 0.02 95);
+  --card: oklch(0.21 0.045 155);
+  --card-foreground: oklch(0.96 0.02 95);
+  --popover: oklch(0.21 0.045 155);
+  --popover-foreground: oklch(0.96 0.02 95);
+  --primary: oklch(0.7 0.19 48);
+  --primary-foreground: oklch(0.22 0.05 155);
+  --secondary: oklch(0.27 0.05 155);
+  --secondary-foreground: oklch(0.96 0.02 95);
+  --muted: oklch(0.25 0.04 155);
+  --muted-foreground: oklch(0.8 0.03 150);
+  --accent: oklch(0.3 0.06 155);
+  --accent-foreground: oklch(0.96 0.02 95);
+  --border: oklch(1 0 0 / 12%);
+  --input: oklch(1 0 0 / 18%);
+  --ring: oklch(0.7 0.19 48);
+  --sidebar: oklch(0.19 0.045 155);
+  --sidebar-foreground: oklch(0.96 0.02 95);
+  --sidebar-primary: oklch(0.7 0.19 48);
+  --sidebar-primary-foreground: oklch(0.22 0.05 155);
+  --sidebar-accent: oklch(0.27 0.05 155);
+  --sidebar-accent-foreground: oklch(0.96 0.02 95);
+  --sidebar-border: oklch(1 0 0 / 12%);
+  --sidebar-ring: oklch(0.7 0.19 48);
+}
+
 @layer base {
   * {
     @apply border-border outline-ring/50;
@@ -125,6 +155,34 @@
     @apply bg-background text-foreground;
   }
   html {
-    @apply font-sans;
+    @apply scroll-smooth font-sans;
+    color-scheme: dark;
+  }
+  ::selection {
+    background: oklch(0.7 0.19 48);
+    color: oklch(0.22 0.05 155);
+  }
+}
+/* Giant outlined display type (hero backdrop). */
+.text-outline {
+  color: transparent;
+  -webkit-text-stroke: 2px rgb(34 197 94 / 0.55);
+}
+
+/* Trust-strip marquee: content is duplicated, translate by half for a loop. */
+@keyframes hole-marquee {
+  from { transform: translateX(0); }
+  to { transform: translateX(-50%); }
+}
+.marquee {
+  animation: hole-marquee 28s linear infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .marquee {
+    animation: none;
+  }
+  html {
+    scroll-behavior: auto;
   }
 }

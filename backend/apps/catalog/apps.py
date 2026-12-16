@@ -1,5 +1,8 @@
 from django.apps import AppConfig
 
 
-class ProductsConfig(AppConfig):
-    name = 'apps.products'
+class CatalogConfig(AppConfig):
+    default_auto_field = "django.db.models.BigAutoField"
+    name = "apps.catalog"
+    label = "catalog"
+    verbose_name = "Catalog"
