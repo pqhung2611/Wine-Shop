@@ -1,6 +1,5 @@
 "use client";
 
-import { motion, useReducedMotion } from "framer-motion";
 import { ArrowDown, Snowflake, Zap } from "lucide-react";
 import BottlePlaceholder from "@/components/common/BottlePlaceholder";
 import { QuickContactLinks } from "@/components/common/QuickContactButtons";
@@ -9,7 +8,6 @@ import { activeVariants, formatVND, toNumber, type Product } from "@/lib/api";
 import { FREE_SHIP_NOTE, PROMO_NOTE, SLOGAN } from "@/lib/contact";
 
 export default function Hero({ mainProduct }: { mainProduct: Product | null }) {
-  const reduce = useReducedMotion();
   const variants = activeVariants(mainProduct);
   const heroVariant =
     variants.find((v) => v.volume_ml === 700) ?? variants[variants.length - 1];
@@ -18,14 +16,6 @@ export default function Hero({ mainProduct }: { mainProduct: Product | null }) {
     `${mainProduct?.name ?? ""} ${typeof mainProduct?.brand === "object" ? (mainProduct?.brand?.name ?? "") : ""}`,
   );
 
-  const fadeUp = (delay: number) =>
-    reduce
-      ? {}
-      : {
-          initial: { opacity: 0, y: 32 },
-          animate: { opacity: 1, y: 0 },
-          transition: { duration: 0.7, delay, ease: [0.22, 1, 0.36, 1] as const },
-        };
 
   return (
     <section id="trang-chu" className="relative overflow-hidden bg-black">
@@ -46,16 +36,14 @@ export default function Hero({ mainProduct }: { mainProduct: Product | null }) {
 
       <div className="relative mx-auto grid max-w-7xl items-center gap-10 px-4 pt-14 pb-24 sm:px-6 lg:grid-cols-[1.15fr_0.85fr] lg:px-8 lg:pt-20">
         <div>
-          <motion.p
-            {...fadeUp(0)}
-            className="inline-flex items-center gap-2 rounded-full border border-sky-300/40 bg-sky-300/10 px-4 py-1.5 text-xs font-black tracking-[0.25em] text-sky-200 uppercase"
+          <p
+            className="fade-up inline-flex items-center gap-2 rounded-full border border-sky-300/40 bg-sky-300/10 px-4 py-1.5 text-xs font-black tracking-[0.25em] text-sky-200 uppercase"
           >
             <Snowflake className="size-4" aria-hidden /> {SLOGAN} · Uống lạnh sâu -18°C
-          </motion.p>
+          </p>
 
-          <motion.h1
-            {...fadeUp(0.08)}
-            className="mt-6 text-6xl leading-[0.92] font-black tracking-tight text-white uppercase italic sm:text-7xl xl:text-8xl"
+          <h1 style={{ animationDelay: "0.08s" }}
+            className="fade-up mt-6 text-6xl leading-[0.92] font-black tracking-tight text-white uppercase italic sm:text-7xl xl:text-8xl"
           >
             {isJager || !mainProduct ? (
               <>
@@ -65,18 +53,17 @@ export default function Hero({ mainProduct }: { mainProduct: Product | null }) {
             ) : (
               <span className="block text-orange-500">{mainProduct.name}</span>
             )}
-          </motion.h1>
+          </h1>
 
-          <motion.p
-            {...fadeUp(0.16)}
-            className="mt-6 max-w-xl text-lg leading-relaxed text-emerald-50/80"
+          <p style={{ animationDelay: "0.16s" }}
+            className="fade-up mt-6 max-w-xl text-lg leading-relaxed text-emerald-50/80"
           >
             <strong className="text-white">56 loại thảo mộc.</strong> Một ngụm lạnh buốt ở{" "}
             <strong className="text-sky-300">-18°C</strong> — đậm, ấm và bùng nổ hậu vị.
             {PROMO_NOTE}. {FREE_SHIP_NOTE}, kiểm tra 18+ khi nhận.
-          </motion.p>
+          </p>
 
-          <motion.div {...fadeUp(0.24)} className="mt-7 flex flex-wrap gap-2.5">
+          <div className="fade-up mt-7 flex flex-wrap gap-2.5" style={{ animationDelay: "0.24s" }}>
             {["56 thảo mộc", "-18°C ice cold", "35% ABV", "20ml · 200ml · 700ml · 1000ml"].map((b) => (
               <span
                 key={b}
@@ -85,9 +72,9 @@ export default function Hero({ mainProduct }: { mainProduct: Product | null }) {
                 {b}
               </span>
             ))}
-          </motion.div>
+          </div>
 
-          <motion.div {...fadeUp(0.32)} className="mt-9">
+          <div className="fade-up mt-9" style={{ animationDelay: "0.32s" }}>
             <div className="flex flex-wrap items-center gap-4">
               <a
                 href="#best-seller"
@@ -113,19 +100,10 @@ export default function Hero({ mainProduct }: { mainProduct: Product | null }) {
             >
               Xem các dung tích bán chạy <ArrowDown className="size-4" aria-hidden />
             </a>
-          </motion.div>
+          </div>
         </div>
 
-        <motion.div
-          {...(reduce
-            ? {}
-            : {
-                initial: { opacity: 0, scale: 0.94 },
-                animate: { opacity: 1, scale: 1 },
-                transition: { duration: 0.8, delay: 0.15, ease: [0.22, 1, 0.36, 1] as const },
-              })}
-          className="relative mx-auto"
-        >
+        <div className="fade-scale relative mx-auto" style={{ animationDelay: "0.15s" }}>
           <div
             aria-hidden
             className="absolute inset-0 scale-90 rounded-full bg-emerald-500/25 blur-3xl"
@@ -147,20 +125,12 @@ export default function Hero({ mainProduct }: { mainProduct: Product | null }) {
             <Snowflake className="absolute inset-0 m-auto size-8 text-black" aria-hidden />
           </div>
 
-          <motion.div
-            {...(reduce
-              ? {}
-              : {
-                  animate: { y: [0, -12, 0] },
-                  transition: { duration: 5, repeat: Infinity, ease: "easeInOut" as const },
-                })}
-            className="relative"
-          >
+          <div className="float-y relative">
             <BottlePlaceholder
               label={isJager || !mainProduct ? "Jägermeister" : "HoLe"}
               className="h-[26rem] w-auto drop-shadow-[0_35px_45px_rgba(0,0,0,0.8)] sm:h-[32rem]"
             />
-          </motion.div>
+          </div>
 
           <p className="relative mt-2 text-center">
             <span className="inline-block -rotate-2 rounded-lg bg-sky-300 px-3 py-1 text-sm font-black tracking-wide text-emerald-950 uppercase italic">
@@ -170,7 +140,7 @@ export default function Hero({ mainProduct }: { mainProduct: Product | null }) {
           <p className="mt-3 text-center text-[11px] tracking-widest text-emerald-100/40 uppercase">
             Hình minh họa
           </p>
-        </motion.div>
+        </div>
       </div>
     </section>
   );

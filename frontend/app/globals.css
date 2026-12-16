@@ -186,3 +186,52 @@
     scroll-behavior: auto;
   }
 }
+
+/* Entrance animations are pure CSS so server and client render identical
+   markup/styles (framer-motion initial styles caused hydration mismatches). */
+@keyframes hole-fade-up {
+  from { opacity: 0; transform: translateY(32px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+.fade-up {
+  animation: hole-fade-up 0.7s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+@keyframes hole-fade-scale {
+  from { opacity: 0; transform: scale(0.94); }
+  to { opacity: 1; transform: scale(1); }
+}
+.fade-scale {
+  animation: hole-fade-scale 0.8s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+@keyframes hole-float-y {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-12px); }
+}
+.float-y {
+  animation: hole-float-y 5s ease-in-out infinite;
+}
+/* Scroll reveal: hidden state is in CSS (same on server/client), the
+   IntersectionObserver only toggles a class after hydration. */
+.reveal {
+  opacity: 0;
+  transform: translateY(28px);
+  transition:
+    opacity 0.6s cubic-bezier(0.22, 1, 0.36, 1),
+    transform 0.6s cubic-bezier(0.22, 1, 0.36, 1);
+}
+.reveal-visible {
+  opacity: 1;
+  transform: translateY(0);
+}
+@media (prefers-reduced-motion: reduce) {
+  .fade-up,
+  .fade-scale,
+  .float-y {
+    animation: none;
+  }
+  .reveal {
+    opacity: 1;
+    transform: none;
+    transition: none;
+  }
+}
