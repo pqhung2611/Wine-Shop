@@ -55,14 +55,14 @@ export default function Hero({ mainProduct }: { mainProduct: Product | null }) {
             )}
           </h1>
 
-          <p style={{ animationDelay: "0.16s" }}
+          <p
+            style={{ animationDelay: "0.16s" }}
             className="fade-up mt-6 max-w-xl text-lg leading-relaxed text-emerald-50/80"
           >
-            <strong className="text-white">56 loại thảo mộc.</strong> Một ngụm lạnh buốt ở{" "}
-            <strong className="text-sky-300">-18°C</strong> — đậm, ấm và bùng nổ hậu vị.
-            {PROMO_NOTE}. {FREE_SHIP_NOTE}, kiểm tra 18+ khi nhận.
+            <strong className="text-white">56 loại thảo mộc.</strong>{" "}
+            Chất riêng không thể nhầm lẫn.{" "}
+            Di sản hương vị từ nước Đức, đậm đà hương thảo mộc, cân bằng qua từng tầng hương vị.
           </p>
-
           <div className="fade-up mt-7 flex flex-wrap gap-2.5" style={{ animationDelay: "0.24s" }}>
             {["56 thảo mộc", "-18°C ice cold", "35% ABV", "20ml · 200ml · 700ml · 1000ml"].map((b) => (
               <span

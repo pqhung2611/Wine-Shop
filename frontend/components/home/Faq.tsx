@@ -1,43 +1,64 @@
 import { Plus } from "lucide-react";
 import Reveal from "@/components/common/Reveal";
 
+
 const FAQS = [
   {
-    q: "Jägermeister uống thế nào ngon nhất?",
-    a: "Để nguyên chai trong tủ đông và uống lạnh ở khoảng -18°C, rót shot uống ngay. Vị 56 loại thảo mộc sẽ đậm và mượt nhất, hậu vị ấm kéo dài. Bạn cũng có thể pha với nước tăng lực, soda chanh hoặc đá viên lớn.",
+    q: "Jägermeister là gì? Có nguồn gốc từ đâu?",
+    a: "Jägermeister là dòng rượu mùi thảo mộc nổi tiếng có nguồn gốc từ Đức, được sản xuất từ công thức kết hợp 56 loại thảo mộc, rễ cây, trái cây và gia vị. Sản phẩm có hương vị đặc trưng, cân bằng giữa vị thảo mộc, ngọt nhẹ và đắng dịu."
   },
   {
-    q: "Nên chọn chai 700ml, 1 lít hay combo?",
-    a: "700ml hợp cho 1–2 người hoặc làm quà. Chai 1 lít hợp cho nhóm bạn. Combo 2 chai tiện khi bạn muốn luôn có một chai dự phòng lạnh sẵn trong tủ đông.",
+    q: "Jägermeister có những dung tích nào?",
+    a: "HoLe The Spirits hiện cung cấp các dung tích 20ml, 200ml, 700ml và 1000ml. Tùy theo nhu cầu sử dụng, khách hàng có thể lựa chọn chai đơn, combo kèm phụ kiện hoặc đặt số lượng nhiều."
   },
   {
-    q: "Đặt hàng và thanh toán ra sao?",
-    a: "Bạn đặt trực tiếp trên trang này (không cần thanh toán online), nhân viên sẽ gọi xác nhận đơn và thời gian giao. Bạn kiểm tra chai và thanh toán khi nhận hàng.",
+    q: "Jägermeister uống như thế nào?",
+    a: "Jägermeister có thể thưởng thức nguyên chất, ướp lạnh hoặc sử dụng làm nguyên liệu pha chế cocktail. Một cách thưởng thức phổ biến là làm lạnh chai trước khi rót ra ly shot. Ngoài ra, bạn có thể kết hợp cùng Soda, Redbull hoặc các nguyên liệu pha chế phù hợp."
   },
   {
-    q: "Shop có kiểm tra độ tuổi không?",
-    a: "Có. Sản phẩm chỉ bán cho người từ 18 tuổi trở lên. Khi giao hàng, nhân viên có thể yêu cầu xuất trình giấy tờ tùy thân để xác minh độ tuổi.",
+    q: "Jägermeister có phải hàng chính hãng không?",
+    a: "HoLe The Spirits ưu tiên nguồn hàng có xuất xứ rõ ràng. Khách hàng có thể kiểm tra bao bì, tem nhãn, seal niêm phong, thông tin nhà sản xuất và chứng từ liên quan. Nếu cần xác minh thêm thông tin sản phẩm, vui lòng liên hệ shop để được hỗ trợ."
   },
   {
-    q: "Chai bị vỡ hoặc hỏng khi giao thì sao?",
-    a: "Đừng nhận chai đã vỡ/hỏng và báo ngay cho nhân viên giao hàng hoặc liên hệ shop. Shop sẽ hỗ trợ đổi chai khác hoặc xử lý đơn theo tình trạng thực tế.",
+    q: "Làm sao để đặt hàng tại HoLe The Spirits?",
+    a: "Bạn có thể đặt hàng trực tiếp trên website bằng cách chọn sản phẩm, dung tích và số lượng mong muốn. Sau khi tiếp nhận đơn, nhân viên HoLe sẽ liên hệ xác nhận thông tin, địa chỉ giao hàng và thời gian giao nhận dự kiến."
   },
   {
-    q: "Shop có giao hỏa tốc không? Phí ship thế nào?",
-    a: "Free ship hỏa tốc trong bán kính 3km từ vòng xoay Tam Hiệp. Ngoài khu vực này, nhân viên sẽ xác nhận phí giao và thời gian khi gọi xác nhận đơn.",
+    q: "Shop có hỗ trợ thanh toán khi nhận hàng (COD) không?",
+    a: "Có. HoLe hỗ trợ thanh toán khi nhận hàng đối với các đơn hàng và khu vực giao hàng phù hợp. Nhân viên sẽ xác nhận phương thức thanh toán cụ thể khi tiếp nhận đơn."
   },
   {
-    q: "Khuyến mãi tặng ly shot áp dụng ra sao?",
-    a: "Mua 1 chai bất kỳ được tặng kèm 1 ly shot thường. Quà tặng được shop xác nhận kèm đơn hàng khi gọi điện cho bạn.",
+    q: "HoLe có giao hàng hỏa tốc tại Biên Hòa không?",
+    a: "Có. Shop hỗ trợ giao hàng nhanh tại Biên Hòa. Miễn phí giao hàng trong bán kính 3km từ vòng xoay Tam Hiệp theo chính sách hiện hành. Với các khu vực ngoài phạm vi này, phí vận chuyển và thời gian giao sẽ được thông báo trước khi xác nhận đơn."
   },
   {
-    q: "Liên hệ nhanh với shop bằng cách nào?",
-    a: "Gọi hoặc nhắn Zalo 0945.814.050, hoặc gọi 0962.894.967 / 0343.497.924 để được tư vấn và đặt hàng nhanh.",
+    q: "Shop có giao hàng đến các tỉnh thành khác không?",
+    a: "Có. HoLe hỗ trợ gửi hàng đến các tỉnh thành khác thông qua đơn vị vận chuyển phù hợp. Phí giao hàng, thời gian dự kiến và phương thức thanh toán sẽ được nhân viên thông báo trước khi xác nhận đơn."
   },
   {
-    q: "Bảo quản chai sau khi mở nắp thế nào?",
-    a: "Đậy kín nắp và để trong tủ đông hoặc nơi mát, tránh ánh nắng trực tiếp. Uống lạnh sâu không chỉ ngon hơn mà còn giữ hương thảo mộc ổn định.",
+    q: "Mua số lượng lớn có được giá sỉ không?",
+    a: "Có. HoLe có chính sách giá sỉ dành cho khách hàng đặt số lượng lớn, với các mức giá theo số lượng đơn hàng. Vui lòng liên hệ trực tiếp để nhận bảng giá sỉ và tư vấn chi tiết."
   },
+  {
+    q: "Mua Jägermeister có được tặng ly shot không?",
+    a: "HoLe có chương trình quà tặng kèm theo từng thời điểm và sản phẩm áp dụng. Chính sách quà tặng sẽ được xác nhận cụ thể khi khách hàng đặt hàng."
+  },
+  {
+    q: "Chai rượu bị vỡ hoặc hư hỏng trong quá trình vận chuyển thì sao?",
+    a: "Nếu sản phẩm có dấu hiệu vỡ, rò rỉ hoặc hư hỏng khi nhận hàng, vui lòng chụp ảnh hoặc quay video tình trạng kiện hàng và liên hệ shop ngay để được kiểm tra, hỗ trợ xử lý theo chính sách đổi trả."
+  },
+  {
+    q: "Cách bảo quản Jägermeister sau khi mở nắp?",
+    a: "Sau khi mở nắp, hãy đậy kín chai, bảo quản ở nơi mát, tránh ánh nắng trực tiếp và nhiệt độ cao. Bạn cũng có thể làm lạnh chai trước khi thưởng thức theo sở thích."
+  },
+  {
+    q: "HoLe có bán rượu cho người dưới 18 tuổi không?",
+    a: "Không. HoLe The Spirits chỉ kinh doanh và cung cấp đồ uống có cồn cho người từ đủ 18 tuổi trở lên. Shop có quyền yêu cầu xác minh độ tuổi khi tiếp nhận hoặc giao hàng."
+  },
+  {
+    q: "Làm thế nào để liên hệ HoLe The Spirits?",
+    a: "Bạn có thể liên hệ HoLe qua các số điện thoại 0945.814.050, 0962.894.967 hoặc 0343.497.924. Ngoài ra, khách hàng có thể nhắn tin qua Facebook, Instagram hoặc TikTok chính thức của HoLe để được hỗ trợ."
+  }
 ];
 
 export default function Faq() {
