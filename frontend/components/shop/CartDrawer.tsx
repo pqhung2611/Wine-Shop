@@ -156,7 +156,7 @@ export default function CartDrawer({
             type="button"
             onClick={onClose}
             aria-label="Đóng"
-            className="rounded-full p-2 text-emerald-100/70 transition hover:bg-white/5 hover:text-white"
+            className="inline-flex size-11 shrink-0 items-center justify-center rounded-full text-emerald-100/70 transition hover:bg-white/5 hover:text-white"
           >
             <X className="size-5" aria-hidden />
           </button>
@@ -182,7 +182,7 @@ export default function CartDrawer({
                   setOrderNo(null);
                   onClose();
                 }}
-                className="mt-7 h-12 rounded-full bg-orange-500 px-6 font-semibold text-emerald-950 transition hover:bg-orange-400"
+                className="btn-primary mt-7 min-w-56"
               >
                 Tiếp tục mua sắm
               </button>
@@ -194,7 +194,7 @@ export default function CartDrawer({
               <button
                 type="button"
                 onClick={onClose}
-                className="mt-5 h-11 rounded-full bg-orange-500 px-5 font-semibold text-emerald-950 transition hover:bg-orange-400"
+                className="btn-primary mt-5 min-w-56"
               >
                 Xem sản phẩm
               </button>
@@ -222,7 +222,7 @@ export default function CartDrawer({
                         type="button"
                         onClick={() => onRemove(i.variantId)}
                         aria-label={`Xóa ${i.productName} khỏi giỏ`}
-                        className="rounded-full p-1.5 text-emerald-100/50 transition hover:bg-white/5 hover:text-red-300"
+                        className="inline-flex size-10 shrink-0 items-center justify-center rounded-full text-emerald-100/50 transition hover:bg-white/5 hover:text-red-300"
                       >
                         <Trash2 className="size-4" aria-hidden />
                       </button>
@@ -232,7 +232,7 @@ export default function CartDrawer({
                         type="button"
                         aria-label="Giảm số lượng"
                         onClick={() => onQuantity(i.variantId, Math.max(1, i.quantity - 1))}
-                        className="flex size-8 items-center justify-center rounded-full border border-emerald-100/20 text-emerald-50 hover:bg-white/5"
+                        className="flex size-11 shrink-0 items-center justify-center rounded-full border border-emerald-100/20 text-emerald-50 hover:bg-white/5"
                       >
                         <Minus className="size-4" aria-hidden />
                       </button>
@@ -243,7 +243,7 @@ export default function CartDrawer({
                         type="button"
                         aria-label="Tăng số lượng"
                         onClick={() => onQuantity(i.variantId, Math.min(99, i.quantity + 1))}
-                        className="flex size-8 items-center justify-center rounded-full border border-emerald-100/20 text-emerald-50 hover:bg-white/5"
+                        className="flex size-11 shrink-0 items-center justify-center rounded-full border border-emerald-100/20 text-emerald-50 hover:bg-white/5"
                       >
                         <Plus className="size-4" aria-hidden />
                       </button>
@@ -379,7 +379,7 @@ export default function CartDrawer({
                 <button
                   type="submit"
                   disabled={submitting}
-                  className="flex h-12 w-full items-center justify-center gap-2 rounded-full bg-orange-500 font-semibold text-emerald-950 transition hover:bg-orange-400 disabled:cursor-not-allowed disabled:opacity-50"
+                  className="btn-primary btn-card disabled:cursor-not-allowed disabled:opacity-50"
                 >
                   {submitting && <LoaderCircle className="size-5 animate-spin" aria-hidden />}
                   {submitting ? "Đang gửi đơn…" : `Đặt hàng · ${formatVND(total)}`}

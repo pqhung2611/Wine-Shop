@@ -1,4 +1,5 @@
-import { ThumbsUp, MapPin, MessageCircle, Navigation, Phone } from "lucide-react";
+import { MapPin, MessageCircle, Navigation, Phone } from "lucide-react";
+import { BrandMark } from "@/components/common/ProductVisual";
 import { FACEBOOK_PAGES, FREE_SHIP_NOTE, phoneHref, SLOGAN, STORES, ZALO_URL } from "@/lib/contact";
 
 export default function Footer() {
@@ -8,8 +9,7 @@ export default function Footer() {
         <div className="grid gap-12 lg:grid-cols-[1fr_1.6fr]">
           <div>
             <div className="flex items-center gap-4">
-              {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img src="/images/shop/logo.png" alt="Logo HoLe The Spirits" className="size-16 rounded-full bg-white object-cover" />
+              <BrandMark className="size-16" />
               <span className="leading-none">
                 <span className="block text-2xl font-extrabold tracking-tight text-white uppercase">HoLe</span>
                 <span className="mt-1 block text-[10px] font-semibold tracking-[0.42em] text-orange-400 uppercase">The Spirits</span>
@@ -19,17 +19,32 @@ export default function Footer() {
               {SLOGAN}. Jagermeister lạnh sâu -18°C, {FREE_SHIP_NOTE.toLowerCase()}.
               Chỉ phục vụ khách hàng từ 18 tuổi trở lên.
             </p>
-            <div className="mt-7 flex flex-wrap gap-3">
-              {FACEBOOK_PAGES.map((page, i) => (
-                <a key={page.url} href={page.url} target="_blank" rel="noopener noreferrer" aria-label={page.label}
-                  className="inline-flex items-center gap-2 rounded-full border border-white/15 px-4 py-2.5 text-sm font-medium text-emerald-50/85 transition hover:border-orange-500/60 hover:text-orange-300">
-                  <ThumbsUp className="size-4" aria-hidden /> Facebook {i + 1}
+            <div className="mt-7 flex items-center gap-3" aria-label="Mạng xã hội HoLe The Spirits">
+              {FACEBOOK_PAGES.map((page) => (
+                <a
+                  key={page.url}
+                  href={page.url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  aria-label={page.label}
+                  title={page.label}
+                  className="inline-flex size-12 shrink-0 items-center justify-center rounded-full border border-white/15 bg-white/[0.03] text-emerald-50 transition hover:-translate-y-0.5 hover:border-[#1877f2] hover:bg-[#1877f2] hover:text-white focus-visible:ring-2 focus-visible:ring-orange-300 focus-visible:outline-none motion-reduce:transition-none motion-reduce:hover:translate-y-0"
+                >
+                  <svg viewBox="0 0 24 24" className="size-6" fill="currentColor" aria-hidden="true" focusable="false">
+                    <path d="M13.5 21v-7h2.4l.4-3h-2.8V9.1c0-.9.3-1.5 1.6-1.5h1.3V4.9c-.3 0-1.1-.1-2-.1-2 0-3.4 1.2-3.4 3.5V11H8.5v3H11v7h2.5Z" />
+                  </svg>
                 </a>
               ))}
               {ZALO_URL && (
-                <a href={ZALO_URL} target="_blank" rel="noopener noreferrer"
-                  className="inline-flex items-center gap-2 rounded-full border border-white/15 px-4 py-2.5 text-sm font-medium text-emerald-50/85 transition hover:border-orange-500/60 hover:text-orange-300">
-                  <MessageCircle className="size-4" aria-hidden /> Chat Zalo
+                <a
+                  href={ZALO_URL}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  aria-label="Chat Zalo với HoLe The Spirits"
+                  title="Chat Zalo với HoLe The Spirits"
+                  className="inline-flex size-12 shrink-0 items-center justify-center rounded-full border border-white/15 bg-white/[0.03] text-emerald-50 transition hover:-translate-y-0.5 hover:border-[#0068ff] hover:bg-[#0068ff] hover:text-white focus-visible:ring-2 focus-visible:ring-orange-300 focus-visible:outline-none motion-reduce:transition-none motion-reduce:hover:translate-y-0"
+                >
+                  <MessageCircle className="size-6" aria-hidden />
                 </a>
               )}
             </div>
@@ -63,7 +78,7 @@ export default function Footer() {
         </div>
       </div>
       <div className="border-t border-white/6 py-6 text-center text-xs font-light text-emerald-50/45">
-        © {new Date().getFullYear()} HoLe The Spirits · Fire in the HoLe · 18+ · Người dưới 18 tuổi không được uống rượu, bia. Đã uống rượu bia thì không lái xe.
+        © {new Date().getFullYear()} HoLe The Spirits · Hold The Spirit, Own The Night · 18+ · Người dưới 18 tuổi không được uống rượu, bia. Đã uống rượu bia thì không lái xe.
       </div>
     </footer>
   );

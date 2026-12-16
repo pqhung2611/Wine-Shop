@@ -26,14 +26,14 @@ export default function Categories({
               type="button"
               onClick={() => onSelect(c === "Tất cả" ? "" : c)}
               aria-pressed={isActive}
-              className={`rounded-2xl border p-5 text-left transition focus-visible:ring-2 focus-visible:ring-orange-300 focus-visible:outline-none ${
+              className={`flex min-h-36 w-full flex-col rounded-2xl border p-5 text-left transition focus-visible:ring-2 focus-visible:ring-orange-300 focus-visible:outline-none ${
                 isActive
                   ? "border-orange-400/70 bg-orange-400/15"
                   : "border-emerald-400/15 bg-[#0b1f13] hover:border-emerald-400/40 hover:bg-[#10291a]"
               }`}
             >
               <Leaf className={`size-6 ${isActive ? "text-orange-300" : "text-emerald-400"}`} aria-hidden />
-              <span className="mt-3 block font-semibold text-emerald-50">{c}</span>
+              <span className="mt-3 line-clamp-2 block min-h-12 font-semibold leading-6 text-emerald-50">{c}</span>
             </button>
           );
         })}

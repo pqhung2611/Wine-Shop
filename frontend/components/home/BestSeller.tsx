@@ -3,7 +3,8 @@
 import { ShoppingBag } from "lucide-react";
 import Reveal from "@/components/common/Reveal";
 import { activeVariants, formatVND, type Product, type ProductVariant } from "@/lib/api";
-import { productImage, SIZE_NOTES } from "@/lib/productImages";
+import { SIZE_NOTES } from "@/lib/productImages";
+import ProductVisual from "@/components/common/ProductVisual";
 
 const SIZES = [20, 200, 700, 1000];
 
@@ -42,16 +43,18 @@ export default function BestSeller({ mainProduct, comboProducts, loading, onBuy 
                     <article className={`group relative flex h-full flex-col overflow-hidden rounded-[1.75rem] border bg-white/[0.03] backdrop-blur transition duration-300 hover:-translate-y-1.5 ${featured ? "border-orange-500/70 shadow-2xl shadow-orange-950/50" : "border-white/10 hover:border-orange-500/50"}`}>
                       {featured && <span className="absolute top-4 left-4 z-10 rounded-full bg-orange-500 px-3 py-1 text-[11px] font-bold tracking-widest text-black uppercase">Bán chạy nhất</span>}
                       {size === 200 && <span className="absolute top-4 left-4 z-10 rounded-full border border-white/25 bg-black/50 px-3 py-1 text-[11px] font-semibold tracking-widest text-white uppercase">Limited</span>}
-                      <div className="relative h-72 overflow-hidden bg-[radial-gradient(ellipse_at_50%_85%,rgba(34,197,94,0.28),transparent_65%)]">
-                        {/* eslint-disable-next-line @next/next/no-img-element */}
-                        <img src={mainProduct ? productImage(mainProduct, size) : ""} alt={`Jagermeister ${size}ml`} loading="lazy" className="h-full w-full object-cover object-center transition duration-500 group-hover:scale-[1.04]" />
-                        <div aria-hidden className="absolute inset-x-0 bottom-0 h-20 bg-gradient-to-t from-[#04120a] to-transparent" />
-                      </div>
+                      <ProductVisual
+                        product={mainProduct}
+                        name="Jagermeister"
+                        volume={size}
+                        label={`Hình minh họa chai Jagermeister ${size}ml nằm trọn trong khung`}
+                        className="aspect-[4/5] w-full shrink-0"
+                      />
                       <div className="flex flex-1 flex-col p-6 pt-2 text-center">
                         <h3 className="text-xl font-bold tracking-wide text-white uppercase">Jagermeister {size}ml</h3>
-                        <p className="mt-2 text-sm font-light text-emerald-50/65">{SIZE_NOTES[size] ?? "Để tủ đông, uống lạnh -18°C"}</p>
-                        <p className="mt-5 text-3xl font-light tracking-wide text-white">{formatVND(variant.sale_price)}</p>
-                        <button type="button" onClick={() => mainProduct && onBuy(mainProduct, variant, 1)} className="btn-primary mt-6 w-full">
+                        <p className="mt-2 min-h-10 text-sm leading-5 font-light text-emerald-50/65">{SIZE_NOTES[size] ?? "Để tủ đông, uống lạnh -18°C"}</p>
+                        <p className="mt-5 mb-6 text-3xl font-light tracking-wide text-white">{formatVND(variant.sale_price)}</p>
+                        <button type="button" onClick={() => mainProduct && onBuy(mainProduct, variant, 1)} className="btn-primary btn-card mt-auto">
                           <ShoppingBag className="size-5" aria-hidden /> Mua ngay
                         </button>
                       </div>
@@ -72,26 +75,25 @@ export default function BestSeller({ mainProduct, comboProducts, loading, onBuy 
                   {comboProducts.map((combo, i) => {
                     const variant = activeVariants(combo)[0];
                     if (!variant) return null;
-                    const comboImg = /ly rock/i.test(combo.short_description ?? "") && !/đầu hươu/i.test(combo.short_description ?? "")
-                      ? "/images/shop/ly-rock.jpg"
-                      : /đầu hươu/i.test(combo.short_description ?? "") && !/ly rock/i.test(combo.short_description ?? "")
-                        ? "/images/shop/voi-rot-dau-huou.jpg"
-                        : "/images/shop/chai-dau-huou.jpg";
                     return (
                       <Reveal key={combo.id} delay={(i % 3) * 0.08}>
                         <article className="group flex h-full flex-col overflow-hidden rounded-[1.75rem] border border-white/10 bg-white/[0.03] transition duration-300 hover:-translate-y-1 hover:border-orange-500/50">
-                          <div className="relative h-52 overflow-hidden">
-                            {/* eslint-disable-next-line @next/next/no-img-element */}
-                            <img src={comboImg} alt={`${combo.name} Jagermeister`} loading="lazy" className="h-full w-full object-cover transition duration-500 group-hover:scale-[1.04]" />
-                            <span className="absolute top-4 left-4 rounded-full bg-orange-500 px-3 py-1 text-[11px] font-bold tracking-widest text-black uppercase">Combo</span>
+                          <div className="relative shrink-0">
+                            <ProductVisual
+                              product={combo}
+                              volume={variant.volume_ml}
+                              label={`Hình minh họa ${combo.name} nằm trọn trong khung`}
+                              className="aspect-[4/3] w-full"
+                            />
+                            <span className="absolute top-4 left-4 z-10 rounded-full bg-orange-500 px-3 py-1 text-[11px] font-bold tracking-widest text-black uppercase">Combo</span>
                           </div>
                           <div className="flex flex-1 flex-col p-6">
-                            <h4 className="text-xl font-bold tracking-wide text-white uppercase">{combo.name}</h4>
+                            <h4 className="min-h-14 text-xl leading-7 font-bold tracking-wide text-white uppercase">{combo.name}</h4>
                             <p className="mt-2 flex-1 text-sm leading-relaxed font-light text-emerald-50/65">{(combo.short_description ?? "Combo Jagermeister kèm phụ kiện.").replace(/Jager(?=\s|\d)/g, "Jagermeister")}</p>
-                            <div className="mt-6 flex items-end justify-between gap-3">
-                              <p className="text-2xl font-light tracking-wide text-white">{formatVND(variant.sale_price)}</p>
-                              <button type="button" onClick={() => onBuy(combo, variant, 1)} className="btn-primary !px-5 !py-3 text-sm">
-                                <ShoppingBag className="size-4" aria-hidden /> Mua ngay
+                            <div className="mt-6">
+                              <p className="mb-4 text-2xl font-light tracking-wide text-white">{formatVND(variant.sale_price)}</p>
+                              <button type="button" onClick={() => onBuy(combo, variant, 1)} className="btn-primary btn-card">
+                                <ShoppingBag className="size-5 shrink-0" aria-hidden /> Mua ngay
                               </button>
                             </div>
                           </div>

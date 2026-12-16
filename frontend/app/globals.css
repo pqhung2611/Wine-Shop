@@ -219,16 +219,67 @@
   }
 }
 
-/* Premium primary button */
-.btn-primary {
-  display: inline-flex; align-items: center; justify-content: center; gap: 0.5rem;
-  border-radius: 9999px; padding: 0.9rem 2rem;
-  background: linear-gradient(135deg, #ff7a1a, #f97316 55%, #ea580c);
-  color: #140a02; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase;
-  box-shadow: 0 12px 32px -10px rgba(249,115,22,0.55), inset 0 1px 0 rgba(255,255,255,0.35);
-  transition: transform .25s ease, box-shadow .25s ease, filter .25s ease;
+/* Shared action sizing: every public CTA uses the same height, line-height,
+   icon size and horizontal rhythm. Groups use equal grid columns so a long
+   label cannot make one button taller or push its neighbour out of line. */
+.btn-primary,
+.btn-secondary,
+.btn-zalo {
+  display: inline-flex;
+  min-height: 3.5rem;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  border-radius: 9999px;
+  padding: 0.875rem 1.75rem;
+  font-size: 0.9375rem;
+  font-weight: 700;
+  line-height: 1;
+  letter-spacing: 0.035em;
+  text-align: center;
+  white-space: nowrap;
+  transition: transform .25s ease, box-shadow .25s ease, filter .25s ease, background-color .25s ease, color .25s ease;
 }
-.btn-primary:hover { filter: brightness(1.07); transform: translateY(-1px); box-shadow: 0 18px 38px -10px rgba(249,115,22,0.65), inset 0 1px 0 rgba(255,255,255,0.35); }
-.btn-primary:active { transform: translateY(0); }
-.btn-primary:focus-visible { outline: 2px solid #fdba74; outline-offset: 3px; }
-@media (prefers-reduced-motion: reduce) { .btn-primary { transition: none; } .btn-primary:hover { transform: none; } }
+.btn-primary {
+  background: linear-gradient(135deg, #ff7a1a, #f97316 55%, #ea580c);
+  color: #140a02;
+  text-transform: uppercase;
+  box-shadow: 0 12px 32px -10px rgba(249,115,22,0.55), inset 0 1px 0 rgba(255,255,255,0.35);
+}
+.btn-secondary {
+  border: 2px solid rgb(249 115 22);
+  color: #fb923c;
+  background: rgb(0 0 0 / 0.18);
+}
+.btn-zalo {
+  background: #0068ff;
+  color: #fff;
+  box-shadow: 0 12px 32px -12px rgba(0,104,255,0.7);
+}
+.btn-primary:hover, .btn-zalo:hover { filter: brightness(1.07); transform: translateY(-1px); }
+.btn-secondary:hover { background: #f97316; color: #000; transform: translateY(-1px); }
+.btn-primary:active, .btn-secondary:active, .btn-zalo:active { transform: translateY(0); }
+.btn-primary:focus-visible, .btn-secondary:focus-visible, .btn-zalo:focus-visible {
+  outline: 2px solid #fdba74;
+  outline-offset: 3px;
+}
+.btn-compact {
+  min-height: 3rem;
+  padding: 0.75rem 1.25rem;
+  font-size: 0.875rem;
+}
+.btn-card { width: 100%; }
+.btn-nav { min-height: 3rem; padding: 0.75rem 1.25rem; font-size: 0.875rem; }
+.action-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.75rem;
+}
+.action-grid > * { width: 100%; min-width: 0; }
+@media (min-width: 640px) {
+  .action-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .btn-primary, .btn-secondary, .btn-zalo { transition: none; }
+  .btn-primary:hover, .btn-secondary:hover, .btn-zalo:hover { transform: none; }
+}

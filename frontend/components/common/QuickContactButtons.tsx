@@ -7,23 +7,23 @@ import { CONTACT_PHONE, CONTACT_PHONE_HREF, HAS_QUICK_CONTACT, ZALO_URL } from "
 export function QuickContactLinks({ className = "" }: { className?: string }) {
   if (!HAS_QUICK_CONTACT) return null;
   return (
-    <div className={`flex flex-wrap gap-3 ${className}`}>
+    <div className={`action-grid ${className}`}>
       {ZALO_URL && (
         <a
           href={ZALO_URL}
           target="_blank"
           rel="noopener noreferrer"
-          className="inline-flex h-12 items-center gap-2 rounded-full bg-[#0068ff] px-6 font-bold text-white shadow-lg shadow-blue-950/50 transition hover:brightness-110"
+          className="btn-zalo"
         >
-          <MessageCircle className="size-5" aria-hidden /> Chat Zalo
+          <MessageCircle className="size-5 shrink-0" aria-hidden /> Chat Zalo
         </a>
       )}
       {CONTACT_PHONE && CONTACT_PHONE_HREF && (
         <a
           href={CONTACT_PHONE_HREF}
-          className="inline-flex h-12 items-center gap-2 rounded-full border-2 border-orange-500 px-6 font-bold text-orange-400 transition hover:bg-orange-500 hover:text-black"
+          className="btn-secondary"
         >
-          <Phone className="size-5" aria-hidden /> {CONTACT_PHONE}
+          <Phone className="size-5 shrink-0" aria-hidden /> {CONTACT_PHONE}
         </a>
       )}
     </div>

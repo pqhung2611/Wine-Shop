@@ -15,13 +15,13 @@ export const CONTACT_PHONE_HREF = CONTACT_PHONE
 export const phoneHref = (phone: string) => `tel:${phone.replace(/[^\d+]/g, "")}`;
 export const HAS_QUICK_CONTACT = Boolean(ZALO_URL || CONTACT_PHONE);
 
-export const SLOGAN = "Fire in the HoLe";
+export const SLOGAN = "Hold The Spirit, Own The Night";
 export const FREE_SHIP_NOTE =
   "Free ship hỏa tốc bán kính 3km từ vòng xoay Tam Hiệp";
 
 export const FACEBOOK_PAGES = [
-  { label: "Facebook HoLe The Spirits 1", url: "https://www.facebook.com/profile.php?id=61572024935212" },
-  { label: "Facebook HoLe The Spirits 2", url: "https://www.facebook.com/profile.php?id=61574648536788" },
+  { label: "Facebook HoLe The Spirits — trang chính", url: "https://www.facebook.com/profile.php?id=61572024935212" },
+  { label: "Facebook HoLe The Spirits — trang dự phòng", url: "https://www.facebook.com/profile.php?id=61574648536788" },
 ];
 
 /** 3 điểm bán, theo thứ tự 3 số điện thoại ở trên. */

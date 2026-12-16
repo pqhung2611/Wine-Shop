@@ -68,7 +68,7 @@ export default function Featured({
           <button
             type="button"
             onClick={onRetry}
-            className="inline-flex items-center gap-1.5 rounded-full border border-orange-300/50 px-3.5 py-1.5 font-semibold transition hover:bg-orange-400/15"
+            className="btn-secondary btn-compact min-w-36 shrink-0"
           >
             <RefreshCw className="size-4" aria-hidden /> Thử lại
           </button>

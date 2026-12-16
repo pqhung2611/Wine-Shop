@@ -122,7 +122,7 @@ class PublicCatalogTests(TestCase):
         settings = dict(SystemSetting.objects.values_list(
             "setting_key", "setting_value"))
         self.assertEqual(settings["SHOP_NAME"], "HoLe The Spirits")
-        self.assertEqual(settings["SHOP_SLOGAN"], "Fire in the Hole")
+        self.assertEqual(settings["SHOP_SLOGAN"], "Hold The Spirit, Own The Night")
         self.assertEqual(settings["SHOP_PHONES"],
                          "0945.814.050,0962.894.967,0343.497.924")
         self.assertIn("3km", settings["FREE_SHIPPING_NOTE"])

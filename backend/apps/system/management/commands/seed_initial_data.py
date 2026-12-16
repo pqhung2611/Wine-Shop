@@ -111,7 +111,7 @@ LOOKUPS = [
 SETTINGS = [
     # (group, key, name, value, data_type)
     ("GENERAL", "SHOP_NAME", "Tên cửa hàng", "HoLe The Spirits", "STRING"),
-    ("GENERAL", "SHOP_SLOGAN", "Slogan", "Fire in the Hole", "STRING"),
+    ("GENERAL", "SHOP_SLOGAN", "Slogan", "Hold The Spirit, Own The Night", "STRING"),
     ("GENERAL", "SHOP_PHONES", "Số điện thoại",
      "0945.814.050,0962.894.967,0343.497.924", "STRING"),
     ("GENERAL", "SHOP_PHONE_1", "Số điện thoại 1", "0945.814.050", "STRING"),

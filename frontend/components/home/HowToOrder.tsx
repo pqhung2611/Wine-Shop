@@ -58,7 +58,7 @@ export default function HowToOrder() {
         <Reveal className="mt-12 text-center">
           <a
             href="#best-seller"
-            className="inline-flex h-13 items-center rounded-full bg-orange-500 px-8 py-3.5 text-base font-extrabold tracking-wide text-black uppercase transition hover:bg-orange-400"
+            className="btn-primary min-w-56"
           >
             Bắt đầu bước 1
           </a>

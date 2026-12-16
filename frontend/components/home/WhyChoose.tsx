@@ -1,6 +1,8 @@
 import { Gift, PhoneCall, ShieldCheck, Truck } from "lucide-react";
 import Reveal from "@/components/common/Reveal";
 import StagMark from "@/components/common/StagMark";
+import { LoungeVisual } from "@/components/common/ProductVisual";
+import { SLOGAN } from "@/lib/contact";
 
 const REASONS = [
   {
@@ -41,11 +43,10 @@ export default function WhyChoose() {
 
         <Reveal className="mt-12">
           <figure className="relative overflow-hidden rounded-[2rem] border border-white/10">
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img src="/images/shop/khong-gian.jpg" alt="Không gian HoLe The Spirits" loading="lazy" className="h-72 w-full object-cover object-[50%_35%] sm:h-96" />
+            <LoungeVisual className="h-72 w-full sm:h-96" />
             <figcaption className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/85 to-transparent px-6 pt-16 pb-6 sm:px-8">
-              <p className="text-xl font-light tracking-wide text-white sm:text-2xl">Hold The Spirit, Own The Night</p>
-              <p className="mt-1 text-sm font-light text-emerald-50/70">Không gian HoLe The Spirits — nơi Jagermeister được phục vụ lạnh sâu -18°C.</p>
+              <p className="text-xl font-light tracking-wide text-white sm:text-2xl">{SLOGAN}</p>
+              <p className="mt-1 text-sm font-light text-emerald-50/70">Visual thiết kế riêng cho HoLe The Spirits — Jagermeister lạnh sâu -18°C, sẵn sàng cho mọi cuộc vui.</p>
             </figcaption>
           </figure>
         </Reveal>

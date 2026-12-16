@@ -4,6 +4,8 @@ import { ArrowDown, ArrowRight } from "lucide-react";
 import { QuickContactLinks } from "@/components/common/QuickContactButtons";
 import { activeVariants, formatVND, toNumber, type Product } from "@/lib/api";
 import { SLOGAN } from "@/lib/contact";
+import ProductVisual from "@/components/common/ProductVisual";
+import StagMark from "@/components/common/StagMark";
 
 export default function Hero({ mainProduct }: { mainProduct: Product | null }) {
   const variants = activeVariants(mainProduct);
@@ -11,8 +13,9 @@ export default function Hero({ mainProduct }: { mainProduct: Product | null }) {
   const fromPrice = heroVariant ? toNumber(heroVariant.sale_price) : null;
   return (
     <section id="trang-chu" className="relative overflow-hidden bg-black">
-      {/* eslint-disable-next-line @next/next/no-img-element */}
-      <img src="/images/shop/khong-gian.jpg" alt="" aria-hidden className="absolute inset-0 h-full w-full object-cover object-[70%_center] opacity-45" />
+      <div aria-hidden className="absolute inset-0 bg-[radial-gradient(circle_at_78%_22%,rgba(249,115,22,0.3),transparent_30%),radial-gradient(ellipse_at_18%_92%,rgba(34,197,94,0.28),transparent_52%),linear-gradient(135deg,#020a05,#062b18_52%,#000)]" />
+      <div aria-hidden className="absolute inset-0 opacity-30 [background-image:linear-gradient(rgba(255,255,255,0.05)_1px,transparent_1px),linear-gradient(90deg,rgba(255,255,255,0.04)_1px,transparent_1px)] [background-size:76px_76px]" />
+      <StagMark className="pointer-events-none absolute -right-16 top-10 size-[28rem] text-emerald-200/[0.06]" />
       <div aria-hidden className="absolute inset-0 bg-[linear-gradient(100deg,rgba(0,0,0,0.94)_0%,rgba(2,20,11,0.86)_45%,rgba(0,0,0,0.35)_100%)]" />
       <div aria-hidden className="absolute inset-x-0 bottom-0 h-40 bg-gradient-to-t from-black to-transparent" />
       <div className="relative mx-auto grid max-w-7xl items-center gap-12 px-4 pt-16 pb-20 sm:px-6 lg:grid-cols-[1.1fr_0.9fr] lg:px-8 lg:pt-24 lg:pb-28">
@@ -32,16 +35,16 @@ export default function Hero({ mainProduct }: { mainProduct: Product | null }) {
             ))}
           </div>
           <div className="fade-up mt-10" style={{ animationDelay: "0.32s" }}>
-            <div className="flex flex-wrap items-center gap-6">
-              <a href="#best-seller" className="btn-primary">Đặt ngay <ArrowRight className="size-5" aria-hidden /></a>
+            <div className="action-grid max-w-xl items-stretch">
+              <a href="#best-seller" className="btn-primary">Đặt ngay <ArrowRight className="size-5 shrink-0" aria-hidden /></a>
               {fromPrice !== null && (
-                <p className="leading-tight">
-                  <span className="block text-[11px] font-medium tracking-[0.25em] text-emerald-50/55 uppercase">Chai 700ml</span>
-                  <span className="text-3xl font-light tracking-wide text-white">{formatVND(fromPrice)}</span>
+                <p className="flex min-h-14 flex-col items-center justify-center rounded-full border border-white/12 bg-white/[0.04] px-6 py-2 text-center leading-tight">
+                  <span className="block text-[10px] font-medium tracking-[0.25em] text-emerald-50/55 uppercase">Chai 700ml</span>
+                  <span className="text-2xl font-light tracking-wide text-white">{formatVND(fromPrice)}</span>
                 </p>
               )}
             </div>
-            <QuickContactLinks className="mt-6" />
+            <QuickContactLinks className="mt-3 max-w-xl" />
             <a href="#best-seller" className="mt-7 inline-flex items-center gap-1.5 text-sm text-emerald-50/65 underline-offset-4 transition hover:text-orange-300 hover:underline">
               Xem các dung tích bán chạy <ArrowDown className="size-4" aria-hidden />
             </a>
@@ -50,8 +53,13 @@ export default function Hero({ mainProduct }: { mainProduct: Product | null }) {
         <div className="fade-scale relative mx-auto w-full max-w-md" style={{ animationDelay: "0.15s" }}>
           <div aria-hidden className="absolute -inset-8 rounded-full bg-orange-500/15 blur-3xl" />
           <figure className="relative overflow-hidden rounded-[2rem] border border-white/10 shadow-2xl shadow-black/70">
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img src="/images/shop/chai-mat-truoc.jpg" alt="Chai Jagermeister 700ml tại HoLe The Spirits" className="aspect-[3/4] w-full object-cover" />
+            <ProductVisual
+              product={mainProduct}
+              name="Jagermeister"
+              volume={700}
+              label="Hình minh họa chai Jagermeister 700ml nằm trọn trong khung"
+              className="aspect-[3/4] w-full [&_svg]:p-5 [&_svg]:pb-24"
+            />
             <figcaption className="absolute inset-x-0 bottom-0 flex items-center justify-between bg-gradient-to-t from-black/85 to-transparent px-6 pt-14 pb-5">
               <span className="text-xs font-semibold tracking-[0.3em] text-white/85 uppercase">Ice Cold · -18°C</span>
               <span className="text-xs tracking-[0.3em] text-orange-400 uppercase">56 Herbs</span>

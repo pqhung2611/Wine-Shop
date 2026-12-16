@@ -541,7 +541,7 @@ export default function AdminDashboardPage() {
             <span className="leading-tight">
               <span className="block font-serif text-lg font-bold text-orange-50">HoLe</span>
               <span className="block text-[10px] font-semibold tracking-[0.3em] text-orange-400 uppercase">
-                Fire in the HoLe · Quản trị
+                Hold The Spirit, Own The Night · Quản trị
               </span>
             </span>
           </Link>

@@ -20,12 +20,9 @@ export default function ContactCta() {
             <p className="mx-auto mt-4 max-w-xl text-emerald-100/75">
               {FREE_SHIP_NOTE}. Đặt ngay trên trang hoặc liên hệ trực tiếp:
             </p>
-            <div className="mt-8 flex flex-wrap items-center justify-center gap-3">
-              <a
-                href="#best-seller"
-                className="btn-primary"
-              >
-                <Zap className="size-5" aria-hidden /> Đặt hàng ngay
+            <div className="mx-auto mt-8 grid max-w-3xl grid-cols-1 gap-3 sm:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]">
+              <a href="#best-seller" className="btn-primary w-full">
+                <Zap className="size-5 shrink-0" aria-hidden /> Đặt hàng ngay
               </a>
               <QuickContactLinks />
             </div>

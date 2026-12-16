@@ -2,7 +2,7 @@
 
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { ShieldCheck } from "lucide-react";
-import BottlePlaceholder from "./BottlePlaceholder";
+import ProductVisual from "./ProductVisual";
 
 const KEY = "hole-age-confirmed-v1";
 
@@ -54,7 +54,7 @@ export default function AgeGate() {
       aria-labelledby="age-gate-title"
     >
       <div className="w-full max-w-md rounded-3xl border border-emerald-400/25 bg-[#0b1f13] p-8 text-center shadow-2xl shadow-black/60">
-        <BottlePlaceholder label="Jagermeister" className="mx-auto h-40 w-auto" />
+        <ProductVisual name="Jagermeister" volume={700} label="Hình minh họa chai Jagermeister" className="mx-auto aspect-[4/3] w-44 rounded-3xl border border-white/10" />
         <p className="mt-4 text-xs font-semibold tracking-[0.35em] text-orange-400 uppercase">
           HoLe The Spirits
         </p>
@@ -85,7 +85,7 @@ export default function AgeGate() {
               <button
                 type="button"
                 onClick={confirm}
-                className="inline-flex h-12 items-center justify-center gap-2 rounded-full bg-orange-500 font-semibold text-emerald-950 transition hover:bg-orange-400 focus-visible:ring-2 focus-visible:ring-orange-300 focus-visible:outline-none"
+                className="btn-primary w-full"
               >
                 <ShieldCheck className="size-5" aria-hidden />
                 Tôi đã đủ 18
@@ -93,7 +93,7 @@ export default function AgeGate() {
               <button
                 type="button"
                 onClick={() => setState("denied")}
-                className="h-12 rounded-full border border-emerald-100/25 font-semibold text-emerald-50 transition hover:bg-white/5 focus-visible:ring-2 focus-visible:ring-emerald-300 focus-visible:outline-none"
+                className="btn-secondary w-full"
               >
                 Tôi chưa đủ 18
               </button>
