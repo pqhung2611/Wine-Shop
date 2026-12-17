@@ -2,10 +2,12 @@
 
 import { useMemo, useState } from "react";
 import { Check, ShoppingBag } from "lucide-react";
+import Link from "next/link";
 import ProductVisual from "@/components/common/ProductVisual";
 import {
   formatVND,
   nameOf,
+  productSlug,
   type Product,
   type ProductVariant,
 } from "@/lib/api";
@@ -47,19 +49,16 @@ export default function ProductCard({
             {category}
           </span>
         )}
-        <ProductVisual
-          product={product}
-          volume={variant?.volume_ml}
-          label={`Hình minh họa ${product.name} nằm trọn trong khung`}
-          className="aspect-[4/3] w-full"
-        />
+        <Link href={`/san-pham/${productSlug(product)}`} aria-label={`Xem chi tiết ${product.name}`}>
+          <ProductVisual product={product} volume={variant?.volume_ml} label={`Hình ảnh ${product.name}`} className="aspect-[4/3] w-full" />
+        </Link>
       </div>
 
       <div className="flex flex-1 flex-col p-6">
         {brand && brand !== product.name && (
           <p className="text-xs font-semibold tracking-[0.2em] text-orange-400 uppercase">{brand}</p>
         )}
-        <h3 className="mt-1.5 min-h-14 text-xl leading-7 font-black tracking-tight text-white">{product.name}</h3>
+        <h3 className="mt-1.5 min-h-14 text-xl leading-7 font-black tracking-tight text-white"><Link href={`/san-pham/${productSlug(product)}`} className="transition hover:text-orange-300">{product.name}</Link></h3>
         <p className="mt-2 line-clamp-3 min-h-[3.75rem] text-sm leading-5 text-emerald-100/65">
           {product.short_description ?? "Sản phẩm HoLe The Spirits, phục vụ lạnh sâu và giao nhanh."}
         </p>

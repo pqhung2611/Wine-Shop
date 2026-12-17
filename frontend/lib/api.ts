@@ -287,3 +287,8 @@ export function activeVariants(product: Product | null): ProductVariant[] {
     .slice()
     .sort((a, b) => (a.volume_ml ?? 0) - (b.volume_ml ?? 0));
 }
+
+export function productSlug(product: Product): string {
+  if (product.slug) return product.slug;
+  return product.name.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g,"").replace(/ä/g,"a").replace(/[^a-z0-9]+/g,"-").replace(/^-|-$/g,"");
+}

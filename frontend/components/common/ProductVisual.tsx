@@ -31,6 +31,7 @@ export default function ProductVisual({
   product,
   name,
   category,
+  volume,
   className = "",
   label,
 }: {
@@ -44,10 +45,33 @@ export default function ProductVisual({
   const productName = name ?? product?.name ?? "Jagermeister";
   const productCategory = category ?? (product ? nameOf(product.category) : "");
   const tints = ["hue-rotate-0","hue-rotate-[18deg]","hue-rotate-[-14deg]","saturate-125","brightness-110","contrast-105"];
-  const tint = tints[[...productName].reduce((a,c)=>a+c.charCodeAt(0),0)%tints.length];
+  const seed = `${productName}-${volume ?? ""}`;
+  const tint = tints[[...seed].reduce((a,c)=>a+c.charCodeAt(0),0)%tints.length];
+  // The four Jagermeister sizes share the approved bottle photo, so give
+  // each size its own colour wash over the backdrop instead of four
+  // identical cards. The bottle itself stays full-frame and uncropped.
+  const sizeStyles: Record<number, { backdrop: string; wash: string }> = {
+    20: {
+      backdrop: "bg-[#04231c]",
+      wash: "bg-[radial-gradient(circle_at_50%_30%,rgba(45,212,191,0.34),transparent_64%)]",
+    },
+    200: {
+      backdrop: "bg-[#1c0f02]",
+      wash: "bg-[radial-gradient(circle_at_76%_26%,rgba(249,115,22,0.38),transparent_62%)]",
+    },
+    700: {
+      backdrop: "bg-[#062b18]",
+      wash: "bg-[radial-gradient(circle_at_24%_28%,rgba(34,197,94,0.36),transparent_62%)]",
+    },
+    1000: {
+      backdrop: "bg-[#241103]",
+      wash: "bg-[radial-gradient(circle_at_50%_22%,rgba(245,158,11,0.44),transparent_64%)]",
+    },
+  };
+  const sizeStyle = volume ? sizeStyles[volume] : undefined;
   return (
     <div
-      className={`relative isolate overflow-hidden bg-[#04170d] ${className}`}
+      className={`relative isolate overflow-hidden bg-[#04170d] ${sizeStyle?.backdrop ?? ""} ${className}`}
       role="img"
       aria-label={label ?? `Hình ảnh ${productName}`}
     >
@@ -56,8 +80,11 @@ export default function ProductVisual({
         alt=""
         fill
         sizes="(max-width: 640px) 100vw, (max-width: 1024px) 50vw, 33vw"
-        className={`object-contain p-2 transition ${tint} duration-500 group-hover:scale-[1.03] motion-reduce:transition-none motion-reduce:group-hover:scale-100`}
+        className={`object-contain p-2 transition ${tint} group-hover:scale-[1.03] duration-500 motion-reduce:transition-none motion-reduce:group-hover:scale-100`}
       />
+      {sizeStyle && (
+        <span aria-hidden className={`pointer-events-none absolute inset-0 mix-blend-screen ${sizeStyle.wash}`} />
+      )}
     </div>
   );
 }

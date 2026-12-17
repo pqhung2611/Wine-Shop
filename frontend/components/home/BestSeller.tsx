@@ -1,8 +1,9 @@
 "use client";
 
+import Link from "next/link";
 import { ShoppingBag } from "lucide-react";
 import Reveal from "@/components/common/Reveal";
-import { activeVariants, formatVND, type Product, type ProductVariant } from "@/lib/api";
+import { activeVariants, formatVND, productSlug, type Product, type ProductVariant } from "@/lib/api";
 import { SIZE_NOTES } from "@/lib/productImages";
 import ProductVisual from "@/components/common/ProductVisual";
 
@@ -43,13 +44,9 @@ export default function BestSeller({ mainProduct, comboProducts, loading, onBuy 
                     <article className={`group relative flex h-full flex-col overflow-hidden rounded-[1.75rem] border bg-white/[0.03] backdrop-blur transition duration-300 hover:-translate-y-1.5 ${featured ? "border-orange-500/70 shadow-2xl shadow-orange-950/50" : "border-white/10 hover:border-orange-500/50"}`}>
                       {featured && <span className="absolute top-4 left-4 z-10 rounded-full bg-orange-500 px-3 py-1 text-[11px] font-bold tracking-widest text-black uppercase">Bán chạy nhất</span>}
                       {size === 200 && <span className="absolute top-4 left-4 z-10 rounded-full border border-white/25 bg-black/50 px-3 py-1 text-[11px] font-semibold tracking-widest text-white uppercase">Limited</span>}
-                      <ProductVisual
-                        product={mainProduct}
-                        name="Jagermeister"
-                        volume={size}
-                        label={`Hình minh họa chai Jagermeister ${size}ml nằm trọn trong khung`}
-                        className="aspect-[4/5] w-full shrink-0"
-                      />
+                      <Link href={mainProduct ? `/san-pham/${productSlug(mainProduct)}` : "#best-seller"} aria-label={`Xem chi tiết Jagermeister ${size}ml`} className="block shrink-0">
+                        <ProductVisual product={mainProduct} name="Jagermeister" volume={size} label={`Hình ảnh chai Jagermeister ${size}ml`} className="aspect-[4/5] w-full" />
+                      </Link>
                       <div className="flex flex-1 flex-col p-6 text-center">
                         <h3 className="text-xl font-bold tracking-wide text-white uppercase">Jagermeister {size}ml</h3>
                         <p className="mt-2 min-h-10 text-sm leading-5 font-light text-emerald-50/65">{SIZE_NOTES[size] ?? "Để tủ đông, uống lạnh -18°C"}</p>
@@ -79,12 +76,9 @@ export default function BestSeller({ mainProduct, comboProducts, loading, onBuy 
                       <Reveal key={combo.id} delay={(i % 3) * 0.08}>
                         <article className="group flex h-full flex-col overflow-hidden rounded-[1.75rem] border border-white/10 bg-white/[0.03] transition duration-300 hover:-translate-y-1 hover:border-orange-500/50">
                           <div className="relative shrink-0">
-                            <ProductVisual
-                              product={combo}
-                              volume={variant.volume_ml}
-                              label={`Hình minh họa ${combo.name} nằm trọn trong khung`}
-                              className="aspect-[4/3] w-full"
-                            />
+                            <Link href={`/san-pham/${productSlug(combo)}`} aria-label={`Xem chi tiết ${combo.name}`}>
+                              <ProductVisual product={combo} volume={variant.volume_ml} label={`Hình ảnh ${combo.name}`} className="aspect-[4/3] w-full" />
+                            </Link>
                             <span className="absolute top-4 left-4 z-10 rounded-full bg-orange-500 px-3 py-1 text-[11px] font-bold tracking-widest text-black uppercase">Combo</span>
                           </div>
                           <div className="flex flex-1 flex-col p-6">
