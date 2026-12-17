@@ -2,7 +2,7 @@ from django.urls import path
 from drf_spectacular.views import SpectacularAPIView, SpectacularSwaggerView
 from rest_framework.permissions import IsAdminUser
 
-from api import admin_crud, bundles, views
+from api import admin_crud, bundles, operations, views
 
 urlpatterns = [
     path("health/", views.HealthView.as_view(), name="health"),
@@ -59,10 +59,19 @@ urlpatterns = [
          name="admin-dashboard"),
     path("admin/orders/", views.AdminOrderListView.as_view(),
          name="admin-order-list"),
+    path("admin/orders/batches/",
+         operations.AdminOrderBatchesView.as_view(),
+         name="admin-order-batches"),
     path("admin/orders/<int:pk>/", views.AdminOrderDetailView.as_view(),
          name="admin-order-detail"),
     path("admin/inventory/", views.AdminInventoryListView.as_view(),
          name="admin-inventory-list"),
+    path("admin/inventory/matrix/",
+         operations.AdminInventoryMatrixView.as_view(),
+         name="admin-inventory-matrix"),
+    path("admin/inventory/history/",
+         operations.AdminInventoryHistoryView.as_view(),
+         name="admin-inventory-history"),
     path("admin/inventory/adjustments/",
          views.AdminAdjustmentListCreateView.as_view(),
          name="admin-inventory-adjustments"),
@@ -96,6 +105,9 @@ urlpatterns = [
     path("admin/reports/staff-money/",
          views.AdminStaffMoneyReportView.as_view(),
          name="admin-staff-money-report"),
+    path("admin/reports/batch-settlement/",
+         operations.AdminBatchSettlementView.as_view(),
+         name="admin-batch-settlement-report"),
     path("admin/reports/money-bag/",
          views.AdminMoneyBagReportView.as_view(),
          name="admin-money-bag-report"),

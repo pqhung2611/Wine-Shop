@@ -33,6 +33,7 @@ from api.serializers import (
     MoneyBagTransactionSerializer,
     MoneyBagCreateSerializer,
     CustomerSerializer,
+    AdminOrderCreateSerializer,
     AdminOrderUpdateSerializer,
     BrandSerializer,
     CsrfSerializer,
@@ -158,6 +159,123 @@ def audit(request, module, entity, entity_id, action, new_data=None):
             ip_address=services.client_ip(request),
             user_agent=(request.META.get("HTTP_USER_AGENT") or "")[:500] or None,
             new_data=new_data, changed_at=timezone.now())
+
+
+# Canonical order sources; offline aliases collapse to STORE.
+ORDER_SOURCE_NAMES = {"WEBSITE": "Website", "STORE": "Tại cửa hàng",
+                      "FACEBOOK": "Facebook", "ZALO": "Zalo",
+                      "PHONE": "Điện thoại"}
+ORDER_SOURCE_ALIASES = {"OFFLINE": "STORE", "IN_STORE": "STORE",
+                        "ADMIN": "STORE", "WALK_IN": "STORE"}
+
+
+def canonical_source_code(code):
+    code = (code or "STORE").strip().upper()
+    return ORDER_SOURCE_ALIASES.get(code, code)
+
+
+def resolve_order_source(code):
+    """OrderSource for a code/alias, or None when unknown."""
+    code = canonical_source_code(code)
+    if code not in ORDER_SOURCE_NAMES:
+        return None
+    return services.get_or_create_lookup(
+        OrderSource, code, ORDER_SOURCE_NAMES[code])
+
+
+def order_queryset():
+    return (Order.objects.filter(deleted_at__isnull=True)
+            .select_related("order_status", "order_source", "customer",
+                            "sale_staff", "delivery_staff",
+                            "cash_collector_staff")
+            .prefetch_related(Prefetch(
+                "items",
+                queryset=OrderItem.objects.filter(
+                    deleted_at__isnull=True).order_by("id"))))
+
+
+def fetch_order_variants(variant_ids, public=False):
+    qs = (ProductVariant.objects.filter(
+        id__in=variant_ids, deleted_at__isnull=True,
+        product__deleted_at__isnull=True)
+        .select_related("product")
+        .prefetch_related(Prefetch(
+            "combo_items",
+            queryset=ComboItem.objects.filter(deleted_at__isnull=True)
+            .select_related("component_variant",
+                            "component_variant__product")
+            .order_by("display_order", "id"))))
+    if public:
+        qs = qs.filter(
+            is_active=True, product__is_active=True).filter(
+            Q(product__status__isnull=True)
+            | Q(product__status__code="ACTIVE")).filter(
+            Q(status__isnull=True) | Q(status__code="ACTIVE"))
+    return {v.id: v for v in qs}
+
+
+def build_order_lines(items_data, variants,
+                      allow_price_override=False):
+    """Validate lines + bundle config; return (lines, subtotal,
+    line_discount_total). Each line is a dict ready for OrderItem.
+    Raises BundleConfigurationError for unconfigured bundles and
+    OrderWorkflowError for a line discount above its gross."""
+    lines = []
+    subtotal = Decimal("0")
+    line_discount_total = Decimal("0")
+    for item in items_data:
+        variant = variants[item["resolved_variant_id"]]
+        quantity = Decimal(item["quantity"])
+        if allow_price_override and item.get("unit_price") is not None:
+            unit_price = services.money(item["unit_price"])
+        else:
+            # Public orders always price server-side.
+            unit_price = services.money(variant.sale_price or 0)
+        gross = services.money(unit_price * quantity)
+        discount = services.money(item.get("discount_amount") or 0)
+        if discount > gross:
+            raise services.OrderWorkflowError(
+                f"Giảm giá dòng {variant.sku} vượt quá thành tiền.",
+                field="items")
+        line_subtotal = services.money(gross - discount)
+        subtotal += gross
+        line_discount_total += discount
+        bundle_note = services.bundle_snapshot_note(variant, quantity)
+        note = item.get("note") or None
+        if bundle_note:
+            note = f"{note} | {bundle_note}" if note else bundle_note
+        lines.append({
+            "variant": variant, "quantity": quantity,
+            "unit_price": unit_price, "discount_amount": discount,
+            "subtotal": line_subtotal,
+            "points_earned": points_for_subtotal(line_subtotal),
+            "note": note,
+        })
+    # Bundle lines must have components configured (stock itself is
+    # only checked/deducted when the order completes).
+    services.expand_requirements(
+        [(line["variant"], line["quantity"]) for line in lines])
+    return lines, services.money(subtotal), services.money(
+        line_discount_total)
+
+
+def order_totals(subtotal, line_discount_total, discount_amount,
+                 shipping_fee):
+    discount_amount = services.money(discount_amount or 0)
+    shipping_fee = services.money(shipping_fee or 0)
+    product_total = services.money(
+        subtotal - line_discount_total - discount_amount)
+    if product_total < 0:
+        raise services.OrderWorkflowError(
+            "Giảm giá vượt quá tổng tiền sản phẩm.",
+            field="discount_amount")
+    return product_total, services.money(product_total + shipping_fee)
+
+
+def workflow_error_response(exc):
+    return ApiResponse.error(
+        message=str(exc), errors={exc.field: str(exc)},
+        status_code=status.HTTP_400_BAD_REQUEST)
 
 
 class HealthView(APIView):
@@ -298,21 +416,7 @@ class PublicOrderCreateView(APIView):
                 status_code=status.HTTP_400_BAD_REQUEST)
 
         variant_ids = [i["resolved_variant_id"] for i in data["items"]]
-        variants = {
-            v.id: v for v in ProductVariant.objects.filter(
-                id__in=variant_ids, is_active=True, deleted_at__isnull=True,
-                product__deleted_at__isnull=True, product__is_active=True,
-            ).filter(Q(product__status__isnull=True)
-                     | Q(product__status__code="ACTIVE"))
-            .filter(Q(status__isnull=True) | Q(status__code="ACTIVE"))
-            .select_related("product")
-            .prefetch_related(Prefetch(
-                "combo_items",
-                queryset=ComboItem.objects.filter(deleted_at__isnull=True)
-                .select_related("component_variant",
-                                "component_variant__product")
-                .order_by("display_order", "id")))
-        }
+        variants = fetch_order_variants(variant_ids, public=True)
         missing = [vid for vid in variant_ids if vid not in variants]
         if missing:
             return ApiResponse.error(
@@ -320,8 +424,12 @@ class PublicOrderCreateView(APIView):
                 errors={"items": f"Unavailable product_variant_id(s): {missing}"},
                 status_code=status.HTTP_400_BAD_REQUEST)
 
-        allocations = []
         try:
+            # Server-side price only; client-sent prices ignored.
+            # Stock is NOT checked or deducted here: deduction happens
+            # when staff complete the order, from the delivery staff
+            # member's warehouse.
+            lines, subtotal, _ = build_order_lines(data["items"], variants)
             with transaction.atomic():
                 customer = Customer.objects.filter(
                     phone=data["customer_phone"],
@@ -338,30 +446,12 @@ class PublicOrderCreateView(APIView):
                     customer.email = data["customer_email"]
                     customer.save(update_fields=["email", "updated_at"])
 
-                order_status = services.get_or_create_lookup(
-                    OrderStatus, "NEW", "Đơn mới")
-                order_source = services.get_or_create_lookup(
-                    OrderSource, "WEBSITE", "Website")
-
-                subtotal = Decimal("0")
-                lines = []
-                for item in data["items"]:
-                    variant = variants[item["resolved_variant_id"]]
-                    # Server-side price only; client-sent prices ignored.
-                    unit_price = services.money(variant.sale_price or 0)
-                    quantity = Decimal(item["quantity"])
-                    line_subtotal = services.money(unit_price * quantity)
-                    subtotal += line_subtotal
-                    lines.append((variant, quantity, unit_price,
-                                  line_subtotal,
-                                  points_for_subtotal(line_subtotal)))
-                subtotal = services.money(subtotal)
-
                 order = Order.objects.create(
                     order_no=services.next_code(Order, "order_no", "SO"),
                     customer=customer,
-                    order_status=order_status,
-                    order_source=order_source,
+                    order_status=services.get_or_create_lookup(
+                        OrderStatus, "NEW", services.ORDER_STATUS_NAMES["NEW"]),
+                    order_source=resolve_order_source("WEBSITE"),
                     customer_name=data["customer_name"],
                     customer_phone=data["customer_phone"],
                     shipping_receiver_name=data["shipping_receiver_name"],
@@ -377,37 +467,18 @@ class PublicOrderCreateView(APIView):
                 )
                 OrderItem.objects.bulk_create([
                     OrderItem(
-                        order=order, product_variant=variant,
-                        sku_snapshot=variant.sku,
-                        product_name_snapshot=variant.product.name,
-                        quantity=quantity, unit_price=unit_price,
-                        discount_amount=Decimal("0"), subtotal=line_subtotal,
-                        points_earned=points,
-                        # Bundle snapshot: components at order time.
-                        note=services.bundle_snapshot_note(variant, quantity),
-                    ) for variant, quantity, unit_price, line_subtotal, points
-                    in lines
+                        order=order, product_variant=line["variant"],
+                        sku_snapshot=line["variant"].sku,
+                        product_name_snapshot=line["variant"].product.name,
+                        quantity=line["quantity"],
+                        unit_price=line["unit_price"],
+                        discount_amount=line["discount_amount"],
+                        subtotal=line["subtotal"],
+                        points_earned=line["points_earned"],
+                        note=line["note"],
+                    ) for line in lines
                 ])
-                # Deduct stock: bundle lines expand to components,
-                # normal lines deduct themselves. Single warehouse
-                # covering everything wins (default first), else the
-                # allocation splits; short total -> 400, whole order
-                # (incl. customer/points) rolls back.
-                requirements = services.expand_requirements(
-                    [(variant, quantity)
-                     for variant, quantity, *_ in lines])
-                allocations = services.deduct_stock(
-                    requirements=requirements, reference_type="ORDER",
-                    reference_id=order.id,
-                    note=f"Xuất kho đơn {order.order_no}")
-                if allocations:
-                    summary = "; ".join(
-                        f"{a['warehouse_name']} ({a['warehouse_code']}): "
-                        f"{a['sku']} x{a['quantity']:g}"
-                        for a in allocations)
-                    order.internal_note = f"Xuất kho: {summary}"
-                    order.save(update_fields=["internal_note", "updated_at"])
-                points_earned = sum(line[4] for line in lines)
+                points_earned = sum(line["points_earned"] for line in lines)
                 Customer.objects.filter(pk=customer.pk).update(
                     total_orders=(customer.total_orders or 0) + 1,
                     total_spent=services.money(
@@ -416,17 +487,17 @@ class PublicOrderCreateView(APIView):
                     last_order_at=order.order_date,
                 )
                 customer.refresh_from_db()
-        except services.InsufficientStockError as exc:
-            return insufficient_stock_response(exc)
         except services.BundleConfigurationError as exc:
             return bundle_configuration_response(exc)
+        except services.OrderWorkflowError as exc:
+            return workflow_error_response(exc)
 
         services.send_order_notification(order)
-        order = Order.objects.select_related(
-            "order_status", "order_source").prefetch_related("items").get(pk=order.pk)
+        order = order_queryset().get(pk=order.pk)
         data = OrderSerializer(order).data
         data["customer_loyalty_points"] = customer.loyalty_points
-        data["stock_allocations"] = services.public_allocations(allocations)
+        # Kept for client compatibility; stock moves at completion now.
+        data["stock_allocations"] = []
         return ApiResponse.success(
             data=data, message="Order created.",
             status_code=status.HTTP_201_CREATED)
@@ -534,7 +605,8 @@ ORDER_SORTS = {
     "updated_at": "updated_at", "order_total": "order_total",
     "total": "order_total", "order_no": "order_no",
     "customer_name": "customer_name", "id": "id",
-    "delivery_date": "delivery_date",
+    "delivery_date": "delivery_date", "completed_at": "completed_at",
+    "batch_code": "batch_code",
 }
 
 
@@ -542,13 +614,10 @@ class AdminOrderListView(APIView):
     serializer_class = OrderSerializer
     permission_classes = [IsStaff]
 
-    @extend_schema(operation_id="admin_orders_list", responses=OrderSerializer(many=True))
+    @extend_schema(operation_id="admin_orders_list",
+                   responses=OrderSerializer(many=True))
     def get(self, request):
-        qs = (Order.objects.filter(deleted_at__isnull=True)
-              .select_related("order_status", "order_source", "customer",
-                              "sale_staff", "delivery_staff",
-                              "cash_collector_staff")
-              .prefetch_related("items"))
+        qs = order_queryset()
         qs = querying.apply_status(qs, request, "order_status__code")
         search = querying.search_term(request)
         if search:
@@ -588,15 +657,150 @@ class AdminOrderListView(APIView):
             qs = qs.filter(batch_code=batch)
         source = querying.param(request, "source", "source_code")
         if source:
-            qs = qs.filter(order_source__code=source.upper())
-        cash_remitted = querying.bool_param(
-            request, "is_cash_remitted", "da_chuyen_quy", "cash_remitted")
-        if cash_remitted is not None:
-            qs = qs.filter(cash_remitted_at__isnull=not cash_remitted)
+            qs = qs.filter(
+                order_source__code=canonical_source_code(source))
         qs = qs.distinct()
         qs = querying.apply_sort(qs, request, ORDER_SORTS,
                                  default=["-order_date", "-id"])
         return paginate(request, self, qs, OrderSerializer)
+
+    def post(self, request):
+        """Create an offline/store order (NEW or CONFIRMED).
+
+        Stock is not deducted at creation; it is deducted from the
+        delivery staff member's warehouse when the order completes.
+        """
+        serializer = AdminOrderCreateSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data["resolved"]
+
+        source = resolve_order_source(data["source_code"])
+        if source is None:
+            return ApiResponse.error(
+                message="Nguồn đơn không hợp lệ.",
+                errors={"source_code": "Use WEBSITE or STORE "
+                                       "(OFFLINE is accepted as STORE)."},
+                status_code=status.HTTP_400_BAD_REQUEST)
+        staff = {}
+        for field in ("sale_staff_id", "delivery_staff_id",
+                      "cash_collector_staff_id"):
+            staff[field] = None
+            name_field = field[:-3] + "_name"
+            if data.get(field):
+                staff[field] = Staff.objects.filter(
+                    pk=data[field], deleted_at__isnull=True).first()
+            elif data.get(name_field):
+                staff[field] = Staff.objects.filter(
+                    full_name__iexact=data[name_field],
+                    deleted_at__isnull=True).first()
+                if staff[field] is None:
+                    return ApiResponse.error(
+                        message="Nhân viên không tồn tại.",
+                        errors={name_field: "Staff not found."},
+                        status_code=status.HTTP_400_BAD_REQUEST)
+            if data.get(field) and staff[field] is None:
+                return ApiResponse.error(
+                    message="Nhân viên không tồn tại.",
+                    errors={field: "Staff not found."},
+                    status_code=status.HTTP_400_BAD_REQUEST)
+        variant_ids = [i["resolved_variant_id"] for i in data["items"]]
+        variants = fetch_order_variants(variant_ids)
+        missing = [vid for vid in variant_ids if vid not in variants]
+        if missing:
+            return ApiResponse.error(
+                message="Sản phẩm không tồn tại.",
+                errors={"items": f"Unknown product_variant_id(s): "
+                                 f"{missing}"},
+                status_code=status.HTTP_400_BAD_REQUEST)
+        customer = None
+        if data.get("customer_id"):
+            customer = Customer.objects.filter(
+                pk=data["customer_id"], deleted_at__isnull=True).first()
+            if customer is None:
+                return ApiResponse.error(
+                    message="Khách hàng không tồn tại.",
+                    errors={"customer_id": "Customer not found."},
+                    status_code=status.HTTP_400_BAD_REQUEST)
+
+        try:
+            lines, subtotal, line_discounts = build_order_lines(
+                data["items"], variants, allow_price_override=True)
+            product_total, order_total = order_totals(
+                subtotal, line_discounts, data["discount_amount"],
+                data["shipping_fee"])
+            with transaction.atomic():
+                if customer is None:
+                    customer = Customer.objects.filter(
+                        phone=data["customer_phone"],
+                        deleted_at__isnull=True).first()
+                if customer is None:
+                    customer = Customer.objects.create(
+                        customer_code=services.next_code(
+                            Customer, "customer_code", "CUS", width=7),
+                        full_name=data["customer_name"],
+                        phone=data["customer_phone"],
+                        email=data.get("customer_email") or None)
+                customer_name = data["customer_name"] or customer.full_name
+                customer_phone = data["customer_phone"] or customer.phone
+                order = Order.objects.create(
+                    order_no=services.next_code(Order, "order_no", "SO"),
+                    customer=customer,
+                    order_status=services.get_or_create_lookup(
+                        OrderStatus, data["status_code"],
+                        services.ORDER_STATUS_NAMES[data["status_code"]]),
+                    order_source=source,
+                    customer_name=customer_name,
+                    customer_phone=customer_phone,
+                    shipping_receiver_name=(
+                        data["shipping_receiver_name"] or customer_name),
+                    shipping_receiver_phone=(
+                        data["shipping_receiver_phone"] or customer_phone),
+                    shipping_address=data["shipping_address"] or "",
+                    order_date=data["order_date"] or timezone.now(),
+                    delivery_date=data["delivery_date"],
+                    sale_staff=staff["sale_staff_id"],
+                    delivery_staff=staff["delivery_staff_id"],
+                    cash_collector_staff=staff["cash_collector_staff_id"],
+                    product_subtotal=subtotal,
+                    discount_amount=services.money(data["discount_amount"]),
+                    product_total=product_total,
+                    shipping_fee=services.money(data["shipping_fee"]),
+                    order_total=order_total,
+                    customer_note=data["customer_note"],
+                    internal_note=data["internal_note"],
+                    batch_code=data["batch_code"],
+                    created_by=request.user, updated_by=request.user)
+                OrderItem.objects.bulk_create([
+                    OrderItem(
+                        order=order, product_variant=line["variant"],
+                        sku_snapshot=line["variant"].sku,
+                        product_name_snapshot=line["variant"].product.name,
+                        quantity=line["quantity"],
+                        unit_price=line["unit_price"],
+                        discount_amount=line["discount_amount"],
+                        subtotal=line["subtotal"],
+                        points_earned=line["points_earned"],
+                        note=line["note"],
+                        created_by=request.user, updated_by=request.user)
+                    for line in lines])
+                points_earned = sum(line["points_earned"] for line in lines)
+                Customer.objects.filter(pk=customer.pk).update(
+                    total_orders=F("total_orders") + 1,
+                    total_spent=F("total_spent") + order_total,
+                    loyalty_points=F("loyalty_points") + points_earned,
+                    last_order_at=order.order_date)
+                audit(request, "ORDER", "orders", order.id, "CREATED",
+                      {"order_no": order.order_no,
+                       "source_code": source.code,
+                       "batch_code": order.batch_code})
+        except services.BundleConfigurationError as exc:
+            return bundle_configuration_response(exc)
+        except services.OrderWorkflowError as exc:
+            return workflow_error_response(exc)
+        return ApiResponse.success(
+            data=OrderSerializer(order_queryset().get(pk=order.pk)).data,
+            message="Order created.",
+            status_code=status.HTTP_201_CREATED)
 
 
 class AdminOrderDetailView(APIView):
@@ -604,139 +808,289 @@ class AdminOrderDetailView(APIView):
     permission_classes = [IsStaff]
 
     def _order(self, pk):
-        return get_object_or_404(
-            Order.objects.select_related("order_status", "order_source")
-            .prefetch_related("items"), pk=pk, deleted_at__isnull=True)
+        return get_object_or_404(order_queryset(), pk=pk)
 
     def get(self, request, pk):
         return ApiResponse.success(data=OrderSerializer(self._order(pk)).data)
 
     def patch(self, request, pk):
+        """Edit an order and/or move it one workflow step.
+
+        Stock deducts only when entering COMPLETED (from the delivery
+        staff member's warehouse, bundles expanded) and restocks
+        exactly from the ledger when a completed order goes back to
+        SHIPPING or is cancelled. Invalid jumps are 400 and leave the
+        order unchanged; repeating the current status is a no-op.
+        While COMPLETED, items/delivery staff/discount/shipping fee
+        cannot change (move back to SHIPPING first); customer info,
+        batch, sale/cash staff and notes stay editable.
+        """
         order = self._order(pk)
-        old_status = order.order_status.code
         serializer = AdminOrderUpdateSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         data = serializer.validated_data
 
-        def set_status(code):
-            order.order_status = services.get_or_create_lookup(
-                OrderStatus, code, code.replace("_", " ").title())
-
+        current_code = order.order_status.code
+        current = services.normalize_status_code(current_code)
+        target = None
         if data.get("status_code"):
-            order.order_status = get_object_or_404(
-                OrderStatus, code=data["status_code"], deleted_at__isnull=True)
+            target = data["status_code"].strip().upper()
         if data.get("order_status_id"):
-            order.order_status = get_object_or_404(
-                OrderStatus, pk=data["order_status_id"], deleted_at__isnull=True)
-        # Excel flags: CHỐT ĐƠN / ĐÃ GIAO map to statuses, ĐÃ CHUYỂN QUỸ
-        # maps to cash_remitted_at (independent of status).
-        chot_don = data.get("chot_don", data.get("is_confirmed"))
-        if chot_don is True and order.order_status.code == "NEW":
-            set_status("CONFIRMED")
-        elif chot_don is False and order.order_status.code == "CONFIRMED":
-            set_status("NEW")
-        da_giao = data.get("da_giao", data.get("is_delivered"))
-        if da_giao is True:
-            set_status("DELIVERED")
-            if not order.delivery_date:
-                order.delivery_date = timezone.now()
-        elif da_giao is False and order.order_status.code in (
-                "DELIVERED", "COMPLETED"):
-            set_status("SHIPPING")
-        da_chuyen_quy = data.get("da_chuyen_quy",
-                                 data.get("is_cash_remitted"))
-        if da_chuyen_quy is True and order.cash_remitted_at is None:
-            order.cash_remitted_at = timezone.now()
-        elif da_chuyen_quy is False:
-            order.cash_remitted_at = None
-        if order.order_status.code in ("DELIVERED", "COMPLETED") \
-                and not order.delivery_date:
-            order.delivery_date = timezone.now()
-        if "internal_note" in data or "note" in data:
-            order.internal_note = data.get("internal_note", data.get("note")) or None
-        if "delivery_date" in data:
-            order.delivery_date = data["delivery_date"]
-        if "batch_code" in data or "batch" in data:
-            order.batch_code = (data.get("batch_code")
-                                or data.get("batch") or None)
-        if "shipping_fee" in data:
-            order.shipping_fee = services.money(data["shipping_fee"])
-            order.order_total = services.money(
-                order.product_total + order.shipping_fee)
-        staff_fields = {f: data[f] for f in
-                        ("sale_staff_id", "delivery_staff_id",
-                         "cash_collector_staff_id") if f in data}
-        if "cash_holder_id" in data:  # người cầm tiền alias
-            staff_fields["cash_collector_staff_id"] = data["cash_holder_id"]
-        for field, staff_id in staff_fields.items():
-            if staff_id is not None:
-                get_object_or_404(Staff, pk=staff_id, deleted_at__isnull=True)
-            setattr(order, field, staff_id)
-        order.updated_by = request.user
+            status_obj = OrderStatus.objects.filter(
+                pk=data["order_status_id"],
+                deleted_at__isnull=True).first()
+            if status_obj is None:
+                return ApiResponse.error(
+                    message="Trạng thái không tồn tại.",
+                    errors={"order_status_id": "Status not found."},
+                    status_code=status.HTTP_400_BAD_REQUEST)
+            target = status_obj.code
+        if target is not None and target not in services.ORDER_STATUS_NAMES:
+            return ApiResponse.error(
+                message=f"Trạng thái '{target}' không còn dùng; trạng "
+                        f"thái hợp lệ: "
+                        f"{', '.join(services.ORDER_STATUS_NAMES)}.",
+                errors={"status_code": "Invalid status code.",
+                        "allowed_transitions":
+                            services.allowed_transitions(current_code)},
+                status_code=status.HTTP_400_BAD_REQUEST)
+        if target is not None and not services.is_valid_transition(
+                current_code, target):
+            return ApiResponse.error(
+                message=f"Không thể chuyển đơn từ {current} sang "
+                        f"{target}.",
+                errors={"status_code": "Invalid status transition.",
+                        "allowed_transitions":
+                            services.allowed_transitions(current_code)},
+                status_code=status.HTTP_400_BAD_REQUEST)
+
+        staying_completed = current == "COMPLETED" and target in (
+            None, "COMPLETED")
+        if staying_completed:
+            locked = []
+            if "items" in data:
+                locked.append("items")
+            if "delivery_staff_id" in data and \
+                    data["delivery_staff_id"] != order.delivery_staff_id:
+                locked.append("delivery_staff_id")
+            if "discount_amount" in data and services.money(
+                    data["discount_amount"]) != order.discount_amount:
+                locked.append("discount_amount")
+            if "shipping_fee" in data and services.money(
+                    data["shipping_fee"]) != order.shipping_fee:
+                locked.append("shipping_fee")
+            if locked:
+                return ApiResponse.error(
+                    message="Đơn đã hoàn thành nên không sửa được sản "
+                            "phẩm / người giao / giảm giá / phí ship. "
+                            "Chuyển đơn về Đang giao trước rồi sửa.",
+                    errors={field: "Order is COMPLETED; move it back "
+                                   "to SHIPPING first."
+                            for field in locked},
+                    status_code=status.HTTP_400_BAD_REQUEST)
+
+        # Resolve staff / source / variants before touching anything.
+        staff_updates = {}
+        for field in ("sale_staff_id", "delivery_staff_id",
+                      "cash_collector_staff_id"):
+            if field in data:
+                staff_updates[field] = data[field]
+        if "cash_holder_id" in data:
+            staff_updates["cash_collector_staff_id"] = \
+                data["cash_holder_id"]
+        for name_field, id_field in (
+                ("sale_staff_name", "sale_staff_id"),
+                ("delivery_staff_name", "delivery_staff_id"),
+                ("cash_collector_staff_name", "cash_collector_staff_id"),
+                ("cash_holder_name", "cash_collector_staff_id")):
+            if data.get(name_field) and not staff_updates.get(id_field):
+                member = Staff.objects.filter(
+                    full_name__iexact=data[name_field],
+                    deleted_at__isnull=True).first()
+                if member is None:
+                    return ApiResponse.error(
+                        message="Nhân viên không tồn tại.",
+                        errors={name_field: "Staff not found."},
+                        status_code=status.HTTP_400_BAD_REQUEST)
+                staff_updates[id_field] = member.id
+        staff_objects = {}
+        for field, staff_id in staff_updates.items():
+            if staff_id is None:
+                staff_objects[field] = None
+                continue
+            member = Staff.objects.filter(
+                pk=staff_id, deleted_at__isnull=True).first()
+            if member is None:
+                return ApiResponse.error(
+                    message="Nhân viên không tồn tại.",
+                    errors={field: "Staff not found."},
+                    status_code=status.HTTP_400_BAD_REQUEST)
+            staff_objects[field] = member
+        source = None
+        if data.get("source_code") or data.get("source"):
+            source = resolve_order_source(
+                data.get("source_code") or data.get("source"))
+            if source is None:
+                return ApiResponse.error(
+                    message="Nguồn đơn không hợp lệ.",
+                    errors={"source_code": "Use WEBSITE or STORE."},
+                    status_code=status.HTTP_400_BAD_REQUEST)
+        variants = {}
+        if "items" in data:
+            variant_ids = [i["resolved_variant_id"] for i in data["items"]]
+            variants = fetch_order_variants(variant_ids)
+            missing = [vid for vid in variant_ids if vid not in variants]
+            if missing:
+                return ApiResponse.error(
+                    message="Sản phẩm không tồn tại.",
+                    errors={"items": f"Unknown product_variant_id(s): "
+                                     f"{missing}"},
+                    status_code=status.HTTP_400_BAD_REQUEST)
+
         try:
             with transaction.atomic():
+                order = (Order.objects.select_for_update()
+                         .select_related("order_status", "order_source",
+                                         "delivery_staff")
+                         .get(pk=pk, deleted_at__isnull=True))
+                points_before = sum(
+                    item.points_earned for item in
+                    order.items.filter(deleted_at__isnull=True))
+
+                # Leaving COMPLETED (or cancelling a legacy order that
+                # was deducted at creation) restocks the exact ledger.
+                if target == "CANCELLED" and current != "CANCELLED":
+                    services.restock_order_stock(order, user=request.user)
+                    order.completed_at = None
+                elif target == "SHIPPING" and current == "COMPLETED":
+                    services.restock_order_stock(order, user=request.user)
+                    order.completed_at = None
+
+                for field in ("customer_name", "customer_phone",
+                              "shipping_receiver_name",
+                              "shipping_receiver_phone",
+                              "customer_note"):
+                    if field in data:
+                        setattr(order, field, data[field] or None
+                                if field == "customer_note"
+                                else data[field])
+                if "shipping_address" in data or "address" in data:
+                    order.shipping_address = (
+                        data.get("shipping_address")
+                        if data.get("shipping_address") is not None
+                        else data.get("address") or "")
+                if "internal_note" in data or "note" in data:
+                    order.internal_note = (
+                        data.get("internal_note")
+                        if data.get("internal_note") is not None
+                        else data.get("note")) or None
+                if "delivery_date" in data:
+                    order.delivery_date = data["delivery_date"]
+                if "order_date" in data:
+                    order.order_date = data["order_date"]
+                if "batch_code" in data or "batch" in data:
+                    order.batch_code = (data.get("batch_code")
+                                        or data.get("batch") or None)
+                if source is not None:
+                    order.order_source = source
+                for field, member in staff_objects.items():
+                    setattr(order, field[:-3], member)
+
+                if "items" in data:
+                    lines, subtotal, line_discounts = build_order_lines(
+                        data["items"], variants,
+                        allow_price_override=True)
+                    discount = data.get(
+                        "discount_amount", order.discount_amount)
+                    shipping = data.get("shipping_fee", order.shipping_fee)
+                    product_total, order_total = order_totals(
+                        subtotal, line_discounts, discount, shipping)
+                    order.items.filter(deleted_at__isnull=True).update(
+                        deleted_at=timezone.now(),
+                        deleted_by=request.user)
+                    OrderItem.objects.bulk_create([
+                        OrderItem(
+                            order=order, product_variant=line["variant"],
+                            sku_snapshot=line["variant"].sku,
+                            product_name_snapshot=(
+                                line["variant"].product.name),
+                            quantity=line["quantity"],
+                            unit_price=line["unit_price"],
+                            discount_amount=line["discount_amount"],
+                            subtotal=line["subtotal"],
+                            points_earned=line["points_earned"],
+                            note=line["note"],
+                            created_by=request.user,
+                            updated_by=request.user)
+                        for line in lines])
+                    order.product_subtotal = subtotal
+                    order.discount_amount = services.money(discount)
+                    order.product_total = product_total
+                    order.shipping_fee = services.money(shipping)
+                    order.order_total = order_total
+                elif "discount_amount" in data or "shipping_fee" in data:
+                    line_discounts = order.items.filter(
+                        deleted_at__isnull=True).aggregate(
+                        total=Sum("discount_amount"))["total"] \
+                        or Decimal("0")
+                    discount = data.get(
+                        "discount_amount", order.discount_amount)
+                    shipping = data.get("shipping_fee", order.shipping_fee)
+                    product_total, order_total = order_totals(
+                        order.product_subtotal, line_discounts,
+                        discount, shipping)
+                    order.discount_amount = services.money(discount)
+                    order.product_total = product_total
+                    order.shipping_fee = services.money(shipping)
+                    order.order_total = order_total
+
+                if target is not None:
+                    order.order_status = services.get_or_create_lookup(
+                        OrderStatus, target,
+                        services.ORDER_STATUS_NAMES[target])
+                    if target == "COMPLETED" and current != "COMPLETED":
+                        # Deduct after edits so items/staff sent in the
+                        # same PATCH are what gets deducted. Raises ->
+                        # whole PATCH (incl. status) rolls back.
+                        services.deduct_order_stock(
+                            order, user=request.user)
+                        order.completed_at = timezone.now()
+                        if not order.delivery_date:
+                            order.delivery_date = order.completed_at
+                order.updated_by = request.user
                 order.save()
-                # Stock follows status: cancel/return puts the deducted
-                # stock back (same warehouses); reopening a previously
-                # restocked order deducts again (400 if now short).
-                # Orders predating stock deduction have no SALE ledger
-                # and are left untouched.
-                _was_dead = old_status in ("CANCELLED", "RETURNED")
-                _is_dead = order.order_status.code in (
-                    "CANCELLED", "RETURNED")
-                if _is_dead and not _was_dead:
-                    services.restock_order(order, user=request.user)
-                elif _was_dead and not _is_dead and \
-                        not services.order_stock_net(order.id):
-                    from apps.inventory.models import \
-                        InventoryTransaction
-                    had_sale = InventoryTransaction.objects.filter(
-                        reference_type="ORDER", reference_id=order.id,
-                        inventory_transaction_type__code="SALE").exists()
-                    if had_sale:
-                        items = list(order.items.select_related(
-                            "product_variant",
-                            "product_variant__product").prefetch_related(
-                            Prefetch(
-                                "product_variant__combo_items",
-                                queryset=ComboItem.objects.filter(
-                                    deleted_at__isnull=True)
-                                .select_related(
-                                    "component_variant",
-                                    "component_variant__product"))))
-                        requirements = services.expand_requirements(
-                            [(i.product_variant, i.quantity)
-                             for i in items
-                             if i.deleted_at is None])
-                        services.deduct_stock(
-                            requirements=requirements,
-                            reference_type="ORDER", reference_id=order.id,
-                            user=request.user,
-                            note=f"Xuất kho lại đơn {order.order_no}")
+
+                # Loyalty points: credited while not cancelled.
+                points_after = sum(
+                    item.points_earned for item in
+                    order.items.filter(deleted_at__isnull=True))
+                final = target or current
+                credited_before = 0 if current == "CANCELLED" \
+                    else points_before
+                credited_after = 0 if final == "CANCELLED" \
+                    else points_after
+                delta = credited_after - credited_before
+                if delta:
+                    Customer.objects.filter(pk=order.customer_id).update(
+                        loyalty_points=F("loyalty_points") + delta)
+                    audit(request, "CUSTOMER", "customers",
+                          order.customer_id,
+                          "POINTS_EARNED" if delta > 0
+                          else "POINTS_REVERSED",
+                          {"order_no": order.order_no, "points": delta})
+                audit(request, "ORDER", "orders", order.id, "UPDATED",
+                      {"order_no": order.order_no,
+                       "from_status": current_code,
+                       "to_status": target or current_code})
         except services.InsufficientStockError as exc:
             return insufficient_stock_response(exc)
         except services.BundleConfigurationError as exc:
             return bundle_configuration_response(exc)
-        with transaction.atomic():
-            # Loyalty points are credited at order creation; reverse on
-            # cancel/return and re-credit if the order is reopened.
-            points = sum(i.points_earned for i in order.items.all())
-            was_dead = old_status in ("CANCELLED", "RETURNED")
-            is_dead = order.order_status.code in ("CANCELLED", "RETURNED")
-            if points and is_dead and not was_dead:
-                Customer.objects.filter(pk=order.customer_id).update(
-                    loyalty_points=F("loyalty_points") - points)
-                audit(request, "CUSTOMER", "customers", order.customer_id,
-                      "POINTS_REVERSED",
-                      {"order_no": order.order_no, "points": points})
-            elif points and was_dead and not is_dead:
-                Customer.objects.filter(pk=order.customer_id).update(
-                    loyalty_points=F("loyalty_points") + points)
-                audit(request, "CUSTOMER", "customers", order.customer_id,
-                      "POINTS_EARNED",
-                      {"order_no": order.order_no, "points": points})
-        return ApiResponse.success(data=OrderSerializer(self._order(pk)).data,
-                                   message="Order updated.")
+        except services.OrderWorkflowError as exc:
+            return workflow_error_response(exc)
+        return ApiResponse.success(
+            data=OrderSerializer(self._order(pk)).data,
+            message="Order updated.")
 
 
 INVENTORY_SORTS = {
@@ -1543,9 +1897,9 @@ class AdminCustomerRedeemPointsView(APIView):
                     order_no=services.next_code(Order, "order_no", "SO"),
                     customer=customer,
                     order_status=services.get_or_create_lookup(
-                        OrderStatus, "CONFIRMED", "Đã xác nhận"),
-                    order_source=services.get_or_create_lookup(
-                        OrderSource, "ADMIN", "Admin tạo"),
+                        OrderStatus, "COMPLETED",
+                        services.ORDER_STATUS_NAMES["COMPLETED"]),
+                    order_source=resolve_order_source("STORE"),
                     customer_name=customer.full_name,
                     customer_phone=customer.phone,
                     shipping_receiver_name=customer.full_name,
@@ -1553,6 +1907,8 @@ class AdminCustomerRedeemPointsView(APIView):
                     shipping_address="Đổi điểm tích lũy",
                     order_date=timezone.now(),
                     sale_staff_id=request.user.staff_id,
+                    delivery_staff_id=request.user.staff_id,
+                    completed_at=timezone.now(),
                     product_subtotal=gross, discount_amount=gross,
                     product_total=Decimal("0"), shipping_fee=Decimal("0"),
                     order_total=Decimal("0"),
@@ -1579,6 +1935,12 @@ class AdminCustomerRedeemPointsView(APIView):
                     reference_type="ORDER", reference_id=order.id,
                     user=request.user,
                     note=f"Đổi điểm đơn {order.order_no}")
+                warehouse_ids = {a["warehouse_id"] for a in allocations}
+                Order.objects.filter(pk=order.pk).update(
+                    stock_deducted_at=timezone.now(),
+                    stock_deducted_warehouse_id=(
+                        next(iter(warehouse_ids))
+                        if len(warehouse_ids) == 1 else None))
             audit(request, "CUSTOMER", "customers", customer.id,
                   "POINTS_REDEEMED",
                   {"points": data["points"],
@@ -1589,8 +1951,7 @@ class AdminCustomerRedeemPointsView(APIView):
         result["stock_allocations"] = services.public_allocations(
             allocations)
         result["order"] = (OrderSerializer(
-            Order.objects.select_related("order_status", "order_source")
-            .prefetch_related("items").get(pk=order.pk)).data
+            order_queryset().get(pk=order.pk)).data
             if order else None)
         return ApiResponse.success(data=result, message="Points redeemed.",
                                    status_code=status.HTTP_201_CREATED)
@@ -1631,10 +1992,14 @@ class AdminMoneyBagListCreateView(APIView):
             or request.query_params.get("type")
         if txn_type:
             qs = qs.filter(transaction_type=txn_type.upper())
+        batch = querying.param(request, "batch_code", "batch")
+        if batch:
+            qs = qs.filter(batch_code=batch)
         search = querying.search_term(request)
         if search:
             qs = qs.filter(Q(transaction_no__icontains=search)
                            | Q(note__icontains=search)
+                           | Q(batch_code__icontains=search)
                            | Q(from_staff__full_name__icontains=search)
                            | Q(to_staff__full_name__icontains=search))
         qs = querying.apply_date_range(qs, request, "transaction_date")
@@ -1665,6 +2030,7 @@ class AdminMoneyBagListCreateView(APIView):
             from_staff_id=data.get("from_staff_id"),
             to_staff_id=data.get("to_staff_id"),
             transaction_date=data.get("transaction_date") or timezone.now(),
+            batch_code=data.get("batch_code"),
             note=data.get("note") or None,
             created_by=request.user, updated_by=request.user,
         )
@@ -1860,10 +2226,10 @@ class AdminStaffMoneyReportView(APIView):
             sale_orders = orders.filter(sale_staff=staff)
             delivered = orders.filter(
                 delivery_staff=staff,
-                order_status__code__in=["DELIVERED", "COMPLETED"])
+                order_status__code="COMPLETED")
             cash_orders = orders.filter(cash_collector_staff=staff)
             cash_held = cash_orders.filter(
-                order_status__code__in=["DELIVERED", "COMPLETED"],
+                order_status__code="COMPLETED",
                 cash_remitted_at__isnull=True).aggregate(
                 total=Sum("order_total"))["total"]
             cash_remitted = cash_orders.filter(
@@ -1893,7 +2259,7 @@ class AdminStaffMoneyReportView(APIView):
                 "orders_count": sale_orders.count(),
                 "delivered_count": delivered.count(),
                 "cash_held_orders_count": cash_orders.filter(
-                    order_status__code__in=["DELIVERED", "COMPLETED"],
+                    order_status__code="COMPLETED",
                     cash_remitted_at__isnull=True).count(),
                 "cash_held": str(services.money(cash_held)),
                 "cash_remitted": str(services.money(cash_remitted)),
@@ -2010,30 +2376,10 @@ class AdminOverviewView(APIView):
                    .select_related("warehouse", "warehouse__manager_staff",
                                    "product_variant",
                                    "product_variant__product"))
-        low_stock_qs = tracked.filter(
-            quantity__lte=F("product_variant__stock_alert"))
-        try:
-            low_limit = int(request.query_params.get(
-                "low_stock_limit", 20))
-        except (TypeError, ValueError):
-            low_limit = 20
-        low_limit = max(1, min(low_limit, 100))
-        low_stock = [{
-            "warehouse_id": row.warehouse_id,
-            "warehouse_code": row.warehouse.warehouse_code,
-            "warehouse_name": row.warehouse.warehouse_name,
-            "staff_id": row.warehouse.manager_staff_id,
-            "staff_name": (row.warehouse.manager_staff.full_name
-                           if row.warehouse.manager_staff_id else None),
-            "product_variant_id": row.product_variant_id,
-            "sku": row.product_variant.sku,
-            "product_id": row.product_variant.product_id,
-            "product_name": row.product_variant.product.name,
-            "quantity": str(row.quantity),
-            "stock_alert": row.product_variant.stock_alert,
-        } for row in low_stock_qs.order_by(
-            "quantity", "product_variant__sku")[:low_limit]]
-
+        # Low stock is judged on the variant total across warehouses
+        # (same rule as the inventory matrix row flag), including
+        # tracked variants that have no stock row anywhere yet.
+        variant_totals = {}
         inventory_totals = {"quantity": Decimal("0"),
                             "cost_value": Decimal("0"),
                             "expected_revenue": Decimal("0")}
@@ -2041,6 +2387,18 @@ class AdminOverviewView(APIView):
         for row in tracked:
             variant = row.product_variant
             qty = row.quantity or Decimal("0")
+            entry = variant_totals.setdefault(variant.id, {
+                "variant": variant, "total": Decimal("0"),
+                "warehouses": []})
+            entry["total"] += qty
+            entry["warehouses"].append({
+                "warehouse_id": row.warehouse_id,
+                "warehouse_code": row.warehouse.warehouse_code,
+                "warehouse_name": row.warehouse.warehouse_name,
+                "staff_id": row.warehouse.manager_staff_id,
+                "staff_name": (row.warehouse.manager_staff.full_name
+                               if row.warehouse.manager_staff_id else None),
+                "quantity": str(qty)})
             inventory_totals["quantity"] += qty
             inventory_totals["cost_value"] += qty * (
                 variant.cost_price or Decimal("0"))
@@ -2060,6 +2418,38 @@ class AdminOverviewView(APIView):
             bucket["sku_count"] += 1
             if qty <= Decimal(variant.stock_alert or 0):
                 bucket["low_stock_count"] += 1
+        for variant in ProductVariant.objects.filter(
+                deleted_at__isnull=True, is_track_inventory=True,
+                product__deleted_at__isnull=True).exclude(
+                product__is_bundle=True).select_related("product"):
+            variant_totals.setdefault(variant.id, {
+                "variant": variant, "total": Decimal("0"),
+                "warehouses": []})
+        low_entries = [entry for entry in variant_totals.values()
+                       if entry["total"] <= Decimal(
+                           entry["variant"].stock_alert or 0)]
+        low_entries.sort(key=lambda e: (e["total"], e["variant"].sku))
+        out_of_stock_count = sum(
+            1 for entry in variant_totals.values() if entry["total"] <= 0)
+        try:
+            low_limit = int(request.query_params.get(
+                "low_stock_limit", 20))
+        except (TypeError, ValueError):
+            low_limit = 20
+        low_limit = max(1, min(low_limit, 100))
+        _, _, preparing_totals = services.preparing_quantities()
+        low_stock = [{
+            "product_variant_id": entry["variant"].id,
+            "sku": entry["variant"].sku,
+            "product_id": entry["variant"].product_id,
+            "product_name": entry["variant"].product.name,
+            "quantity": str(entry["total"]),
+            "total_quantity": str(entry["total"]),
+            "preparing_quantity": str(preparing_totals.get(
+                entry["variant"].id, Decimal("0"))),
+            "stock_alert": entry["variant"].stock_alert,
+            "warehouses": entry["warehouses"],
+        } for entry in low_entries[:low_limit]]
         warehouses = []
         for bucket in sorted(per_warehouse.values(),
                              key=lambda b: b["warehouse_id"]):
@@ -2068,9 +2458,8 @@ class AdminOverviewView(APIView):
             warehouses.append(bucket)
 
         recent_orders = OrderSerializer(
-            all_orders.select_related("order_status", "order_source")
-            .prefetch_related("items")
-            .order_by("-order_date", "-id")[:5], many=True).data
+            order_queryset().order_by("-order_date", "-id")[:5],
+            many=True).data
 
         return ApiResponse.success(data={
             "generated_at": timezone.now().isoformat(),
@@ -2103,9 +2492,13 @@ class AdminOverviewView(APIView):
                     deleted_at__isnull=True, is_active=True).count(),
                 "staff_total": Staff.objects.filter(
                     deleted_at__isnull=True, is_active=True).count(),
-                "low_stock_count": low_stock_qs.count(),
-                "out_of_stock_count": tracked.filter(
-                    quantity__lte=0).count(),
+                "orders_preparing": all_orders.filter(
+                    order_status__code__in=services.PREPARING_STATUSES
+                ).count(),
+                "preparing_quantity": str(sum(
+                    preparing_totals.values(), Decimal("0"))),
+                "low_stock_count": len(low_entries),
+"out_of_stock_count": out_of_stock_count,
             },
             "revenue": revenue,
             "orders_by_status": orders_by_status,

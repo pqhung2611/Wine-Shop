@@ -48,6 +48,16 @@ class Order(SoftDeleteModel):
     cash_remitted_at = models.DateTimeField(null=True, blank=True)
     # Deviation: Excel 'Đợt' (sales batch) on Bán hàng Master.
     batch_code = models.CharField(max_length=50, null=True, blank=True, db_index=True)
+    # Stock is deducted only when the order reaches COMPLETED, from the
+    # delivery staff member's warehouse. stock_deducted_at is the guard
+    # against double deduction (incl. legacy orders deducted at creation
+    # under the old workflow, backfilled from the ledger in migration
+    # 0005); it is cleared when the stock is restocked.
+    completed_at = models.DateTimeField(null=True, blank=True)
+    stock_deducted_at = models.DateTimeField(null=True, blank=True)
+    stock_deducted_warehouse = models.ForeignKey(
+        "warehouse.Warehouse", on_delete=models.SET_NULL,
+        related_name="stock_deducted_orders", null=True, blank=True)
     is_active = models.BooleanField(default=True)
 
     class Meta:

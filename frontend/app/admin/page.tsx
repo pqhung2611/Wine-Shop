@@ -5,7 +5,7 @@
  * (search / refresh / user / logout), responsive off-canvas on mobile.
  * Sections: Tổng quan (overview API), Đơn hàng, Tồn kho, Chia hàng,
  * Nhập hàng, Sản phẩm, Combo & Gift Box, Masterdata, Công thức,
- * Báo cáo & Money Bag. Big lists paginate/filter on the server.
+ * Tính tiền mỗi đợt, Báo cáo & Money Bag. Big lists paginate/filter on the server.
  */
 
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
@@ -14,6 +14,7 @@ import { useRouter } from "next/navigation";
 import {
   ArrowRightLeft,
   BarChart3,
+  Calculator,
   Boxes,
   CircleAlert,
   ClipboardList,
@@ -31,6 +32,7 @@ import {
   X,
 } from "lucide-react";
 import Loading from "@/components/common/Loading";
+import BatchSettlementTab from "@/components/admin/BatchSettlementTab";
 import BundlesTab from "@/components/admin/BundlesTab";
 import CatalogTab from "@/components/admin/CatalogTab";
 import InventorySection from "@/components/admin/InventorySection";
@@ -63,6 +65,7 @@ const NAV: { id: Tab; label: string; icon: typeof ClipboardList }[] = [
   { id: "bundles", label: "Combo & Gift Box", icon: Gift },
   { id: "masterdata", label: "Masterdata", icon: Database },
   { id: "recipes", label: "Công thức", icon: Martini },
+  { id: "batch", label: "Tính tiền mỗi đợt", icon: Calculator },
   { id: "sales", label: "Báo cáo & Money Bag", icon: BarChart3 },
 ];
 
@@ -319,7 +322,7 @@ export default function AdminDashboardPage() {
                   className={`shrink-0 rounded-full px-2 py-0.5 text-[11px] font-black ${
                     active ? "bg-emerald-950 text-orange-300" : "bg-orange-500 text-black"
                   }`}
-                  title={item.id === "orders" ? "Đơn mới chờ chốt" : "Dòng tồn sắp hết"}
+                  title={item.id === "orders" ? "Đơn mới chờ xử lý" : "Dòng tồn sắp hết"}
                 >
                   {badge.toLocaleString("vi-VN")}
                 </span>
@@ -331,7 +334,7 @@ export default function AdminDashboardPage() {
 
       <div className="border-t border-emerald-400/10 px-5 py-4 text-xs leading-relaxed text-emerald-100/50">
         Hùng Lê · Quang Hùng · Tiến Phát
-        <span className="block">Tồn kho theo từng người, chốt đơn, chuyển quỹ, Money Bag.</span>
+        <span className="block">Tồn kho theo từng người, đơn hàng, tính tiền mỗi đợt, Money Bag.</span>
       </div>
     </div>
   );
@@ -518,6 +521,14 @@ export default function AdminDashboardPage() {
           {tab === "masterdata" && <MasterdataTab onUnauthorized={toLogin} />}
 
           {tab === "recipes" && <RecipesTab onUnauthorized={toLogin} />}
+
+          {tab === "batch" && (
+            <BatchSettlementTab
+              staff={staff}
+              onUnauthorized={toLogin}
+              refreshNonce={refreshNonce}
+            />
+          )}
 
           {tab === "sales" && (
             <section>

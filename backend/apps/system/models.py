@@ -62,6 +62,11 @@ class MoneyBagTransaction(SoftDeleteModel):
         "staff.Staff", on_delete=models.SET_NULL,
         related_name="money_bag_in", null=True, blank=True)
     transaction_date = models.DateTimeField(db_index=True)
+    # Sales batch (đợt) this transfer settles, for batch settlement
+    # (Tính tiền mỗi đợt): FUND_TRANSFER rows with a batch_code reduce
+    # that batch's settlement_due for from_staff.
+    batch_code = models.CharField(
+        max_length=50, null=True, blank=True, db_index=True)
     note = models.TextField(null=True, blank=True)
     is_active = models.BooleanField(default=True)
 

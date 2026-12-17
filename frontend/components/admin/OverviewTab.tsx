@@ -28,6 +28,7 @@ export type AdminTabId =
   | "bundles"
   | "masterdata"
   | "recipes"
+  | "batch"
   | "sales";
 
 function asRow(value: unknown): Row {
@@ -101,7 +102,7 @@ export default function OverviewTab({
       tab: "sales",
     },
     {
-      label: "Đơn mới chờ chốt",
+      label: "Đơn mới chờ xử lý",
       value: toNumber(counts.orders_new).toLocaleString("vi-VN"),
       hint: `Tổng ${toNumber(counts.orders_total).toLocaleString("vi-VN")} đơn · hôm nay ${toNumber(counts.orders_today).toLocaleString("vi-VN")}`,
       icon: ClipboardList,
@@ -111,7 +112,11 @@ export default function OverviewTab({
     {
       label: "Sắp hết hàng",
       value: toNumber(counts.low_stock_count).toLocaleString("vi-VN"),
-      hint: `Hết hàng: ${toNumber(counts.out_of_stock_count).toLocaleString("vi-VN")} dòng tồn`,
+      hint: `Hết hàng: ${toNumber(counts.out_of_stock_count).toLocaleString("vi-VN")} dòng tồn${
+        toNumber(pick(counts, ["preparing_quantity", "orders_preparing"]) ?? 0) > 0
+          ? ` · Chuẩn bị giao ${toNumber(pick(counts, ["preparing_quantity", "orders_preparing"]) ?? 0).toLocaleString("vi-VN")} chai`
+          : ""
+      }`,
       icon: TriangleAlert,
       tab: "inventory",
       alert: toNumber(counts.low_stock_count) > 0,
@@ -151,6 +156,7 @@ export default function OverviewTab({
     { label: "Nhập hàng", icon: PackagePlus, tab: "purchase" },
     { label: "Chia hàng", icon: ArrowRightLeft, tab: "transfer" },
     { label: "Thêm combo / gift box", icon: Gift, tab: "bundles" },
+    { label: "Tính tiền mỗi đợt", icon: Wallet, tab: "batch" },
   ];
 
   return (
@@ -279,7 +285,7 @@ export default function OverviewTab({
           </div>
           {lowStock.length === 0 ? (
             <p className="mt-4 text-sm text-emerald-100/60">
-              Không có dòng tồn nào dưới ngưỡng cảnh báo.
+              Không có dòng tồn nào dưới ngưỡng cảnh báo. Tồn chỉ trừ khi đơn Hoàn thành.
             </p>
           ) : (
             <ul className="mt-4 max-h-80 space-y-2.5 overflow-y-auto pr-1">
@@ -294,6 +300,8 @@ export default function OverviewTab({
                     </span>
                     <span className="block truncate text-xs text-emerald-100/55">
                       {textOf(row.sku)} · kho {textOf(pick(row, ["staff_name", "warehouse_name"]))}
+                      {toNumber(row.preparing_quantity ?? 0) > 0 &&
+                        ` · Chuẩn bị giao ${toNumber(row.preparing_quantity).toLocaleString("vi-VN")} chai`}
                     </span>
                   </span>
                   <span

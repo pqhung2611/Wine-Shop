@@ -1,4 +1,4 @@
-"""Bundles (combo/gift-box), stock deduction, server-side
+"""Bundles (combo/gift-box), stock deduction on completion, server-side
 pagination/search/filter/sort, admin overview, and the storefront
 detail contract (envelope data + edited price/new variant)."""
 
@@ -230,6 +230,17 @@ class BundleAndStorefrontTests(TestCase):
         self.assertIn(anon.status_code, (401, 403))
 
     # -- public order stock ---------------------------------------------
+    def _complete(self, order_id, delivery_staff):
+        self.client.patch(f"/api/admin/orders/{order_id}/",
+                          {"delivery_staff_id": delivery_staff.id},
+                          format="json")
+        for code in ("CONFIRMED", "PREPARING", "SHIPPING", "COMPLETED"):
+            response = self.client.patch(
+                f"/api/admin/orders/{order_id}/",
+                {"status_code": code}, format="json")
+            self.assertEqual(response.status_code, 200, response.data)
+        return response
+
     def test_bundle_order_deducts_components_and_snapshots(self):
         add_stock(variant("JAGER-700"), "5")
         add_stock(variant("ACC-LY-ROCK"), "3")
@@ -237,19 +248,20 @@ class BundleAndStorefrontTests(TestCase):
         response = self.anon.post(
             "/api/orders/", order_payload(combo.id), format="json")
         # order_payload quantity=2 -> 2x JAGER-700 + 2x ly rock.
+        # Creation does not deduct; completion does.
         self.assertEqual(response.status_code, 201, response.data)
         data = response.data["data"]
-        self.assertEqual(stock_of("JAGER-700"), Decimal("3"))
-        self.assertEqual(stock_of("ACC-LY-ROCK"), Decimal("1"))
-        self.assertIsNone(stock_of("COMBO-1"))
+        self.assertEqual(stock_of("JAGER-700"), Decimal("5"))
+        self.assertEqual(stock_of("ACC-LY-ROCK"), Decimal("3"))
         note = data["items"][0]["note"]
         self.assertIn("Bundle:", note)
         self.assertIn("JAGER-700", note)
         self.assertIn("ACC-LY-ROCK", note)
-        allocations = {a["sku"]: a for a in data["stock_allocations"]}
-        self.assertEqual(set(allocations), {"JAGER-700", "ACC-LY-ROCK"})
-        self.assertEqual(allocations["JAGER-700"]["warehouse_code"],
-                         "WH-HUNG-LE")
+        hung = Staff.objects.get(staff_code="EMP-HUNG-LE")
+        self._complete(data["id"], hung)
+        self.assertEqual(stock_of("JAGER-700"), Decimal("3"))
+        self.assertEqual(stock_of("ACC-LY-ROCK"), Decimal("1"))
+        self.assertIsNone(stock_of("COMBO-1"))
         ledger = InventoryTransactionItem.objects.filter(
             inventory_transaction__reference_type="ORDER",
             inventory_transaction__reference_id=data["id"],
@@ -260,30 +272,40 @@ class BundleAndStorefrontTests(TestCase):
             .inventory_transaction_type.code, "SALE")
 
     def test_bundle_order_insufficient_component_rejected(self):
+        # Insufficient stock no longer blocks order creation; it blocks
+        # completion (400, status stays SHIPPING).
         add_stock(variant("JAGER-700"), "10")
         add_stock(variant("ACC-LY-ROCK"), "1")  # need 2
         response = self.anon.post(
             "/api/orders/", order_payload(variant("COMBO-1").id),
             format="json")
-        self.assertEqual(response.status_code, 400, response.data)
-        details = response.data["errors"]["insufficient_stock"]
+        self.assertEqual(response.status_code, 201, response.data)
+        order_id = response.data["data"]["id"]
+        hung = Staff.objects.get(staff_code="EMP-HUNG-LE")
+        self.client.patch(f"/api/admin/orders/{order_id}/",
+                          {"delivery_staff_id": hung.id}, format="json")
+        for code in ("CONFIRMED", "PREPARING", "SHIPPING"):
+            self.client.patch(f"/api/admin/orders/{order_id}/",
+                              {"status_code": code}, format="json")
+        rejected = self.client.patch(
+            f"/api/admin/orders/{order_id}/",
+            {"status_code": "COMPLETED"}, format="json")
+        self.assertEqual(rejected.status_code, 400, rejected.data)
+        details = rejected.data["errors"]["insufficient_stock"]
         self.assertEqual(details[0]["sku"], "ACC-LY-ROCK")
-        self.assertEqual(Order.objects.count(), 0)
-        self.assertEqual(Customer.objects.count(), 0)
+        self.assertEqual(Order.objects.get(pk=order_id).order_status.code,
+                         "SHIPPING")
         self.assertEqual(stock_of("JAGER-700"), Decimal("10"))
 
-    def test_normal_order_warehouse_choice_and_split(self):
-        # Single warehouse covering all wins over splitting from default.
+    def test_normal_order_deducts_delivery_warehouse_only(self):
         add_stock(self.variant700, "1", "WH-HUNG-LE")
         add_stock(self.variant700, "5", "WH-QUANG-HUNG")
         response = self.anon.post(
             "/api/orders/", order_payload(self.variant700.id),
             format="json")
         self.assertEqual(response.status_code, 201, response.data)
-        allocations = response.data["data"]["stock_allocations"]
-        self.assertEqual(len(allocations), 1)
-        self.assertEqual(allocations[0]["warehouse_code"],
-                         "WH-QUANG-HUNG")
+        quang = Staff.objects.get(staff_code="EMP-QUANG-HUNG")
+        self._complete(response.data["data"]["id"], quang)
         self.assertEqual(stock_of("JAGER-700", "WH-HUNG-LE"),
                          Decimal("1"))
         self.assertEqual(stock_of("JAGER-700", "WH-QUANG-HUNG"),
@@ -295,16 +317,24 @@ class BundleAndStorefrontTests(TestCase):
             "/api/orders/", order_payload(self.variant700.id),
             format="json")
         order_id = created.data["data"]["id"]
+        self.assertEqual(stock_of("JAGER-700"), Decimal("10"))
+        hung = Staff.objects.get(staff_code="EMP-HUNG-LE")
+        self._complete(order_id, hung)
         self.assertEqual(stock_of("JAGER-700"), Decimal("8"))
         cancelled = self.client.patch(
             f"/api/admin/orders/{order_id}/",
             {"status_code": "CANCELLED"}, format="json")
         self.assertEqual(cancelled.status_code, 200, cancelled.data)
         self.assertEqual(stock_of("JAGER-700"), Decimal("10"))
+        # Reopening does not deduct; completing again does.
         reopened = self.client.patch(
             f"/api/admin/orders/{order_id}/",
             {"status_code": "CONFIRMED"}, format="json")
         self.assertEqual(reopened.status_code, 200, reopened.data)
+        self.assertEqual(stock_of("JAGER-700"), Decimal("10"))
+        for code in ("PREPARING", "SHIPPING", "COMPLETED"):
+            self.client.patch(f"/api/admin/orders/{order_id}/",
+                              {"status_code": code}, format="json")
         self.assertEqual(stock_of("JAGER-700"), Decimal("8"))
 
     def test_purchase_and_transfer_bundle_expand_components(self):

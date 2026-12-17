@@ -1,20 +1,32 @@
 "use client";
 
 /**
- * Orders: compact server-paginated table (q/status/date/staff/product/sort
- * all filtered by the API) with an expandable edit panel per order keeping
- * the old workflow: CHỐT ĐƠN / ĐÃ GIAO / ĐÃ CHUYỂN QUỸ flags, cash holder,
- * delivery staff, shipping fee, customer points, status, internal note.
+ * Orders: server-paginated list (status/batch/source/staff/date/search/sort
+ * filtered by the API) + offline order creation + detail drawer with a
+ * Jira-style status stepper.
+ *   GET    /admin/orders/            list
+ *   POST   /admin/orders/            create offline order (source_code STORE (offline / tại shop))
+ *   GET    /admin/orders/<id>/       detail
+ *   PATCH  /admin/orders/<id>/       edit fields/items, or status transition
+ *   GET    /admin/orders/batches/    [{batch_code, orders_count}]
+ * Flow: NEW Mới → CONFIRMED Đã xác nhận → PREPARING Chuẩn bị giao →
+ * SHIPPING Đang giao → COMPLETED Hoàn thành (stock deducted then, from the
+ * delivery staff's warehouse); CANCELLED Đã hủy. Transition buttons come
+ * from the serializer's allowed_transitions when present.
  */
 
-import { useState } from "react";
-import { ChevronDown, LoaderCircle } from "lucide-react";
-import { apiFetch, formatDate, formatVND, unwrapEnvelope } from "@/lib/api";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { Check, LoaderCircle, Plus, Trash2, X } from "lucide-react";
 import {
-  cashHolderName,
-  deliveryStaffName,
-  flagPatchBody,
-  orderFlags,
+  apiFetch,
+  asList,
+  formatDate,
+  formatVND,
+  toNumber,
+  unwrapEnvelope,
+} from "@/lib/api";
+import {
+  idOf,
   orderStatusCode,
   orderTotal,
   pick,
@@ -27,46 +39,210 @@ import {
   LoadingRow,
   Notice,
   errorText,
+  ghostBtnCls,
   inputCls,
   is401,
   labelCls,
+  parseAmount,
   primaryBtnCls,
   smallBtnCls,
+  textareaCls,
 } from "./adminUi";
 import { FilterBar, Pager, tableWrapCls, tdCls, thCls, useServerList } from "./listUi";
+import VariantPicker from "./VariantPicker";
+
+export const ORDER_FLOW = [
+  { value: "NEW", label: "Mới" },
+  { value: "CONFIRMED", label: "Đã xác nhận" },
+  { value: "PREPARING", label: "Chuẩn bị giao" },
+  { value: "SHIPPING", label: "Đang giao" },
+  { value: "COMPLETED", label: "Hoàn thành" },
+] as const;
 
 export const ORDER_STATUS_OPTIONS = [
-  { value: "NEW", label: "Đơn mới" },
-  { value: "CONFIRMED", label: "Đã xác nhận (chốt đơn)" },
-  { value: "PREPARING", label: "Đang chuẩn bị" },
-  { value: "SHIPPING", label: "Đang giao" },
-  { value: "DELIVERED", label: "Đã giao" },
-  { value: "COMPLETED", label: "Hoàn thành" },
+  ...ORDER_FLOW,
   { value: "CANCELLED", label: "Đã hủy" },
-  { value: "RETURNED", label: "Đã trả hàng" },
 ];
 
-type OrderDraft = {
-  status: string;
-  note: string;
-  cashHolder: string;
-  deliveryStaff: string;
-  shippingFee: string;
-  customerPoints: string;
+const STATUS_LABEL: Record<string, string> = {
+  NEW: "Mới",
+  CONFIRMED: "Đã xác nhận",
+  PREPARING: "Chuẩn bị giao",
+  SHIPPING: "Đang giao",
+  DELIVERED: "Hoàn thành",
+  COMPLETED: "Hoàn thành",
+  CANCELLED: "Đã hủy",
+  RETURNED: "Đã trả hàng",
 };
 
+const STATUS_PILL: Record<string, string> = {
+  NEW: "bg-sky-400/15 text-sky-300",
+  CONFIRMED: "bg-violet-400/15 text-violet-300",
+  PREPARING: "bg-amber-400/15 text-amber-300",
+  SHIPPING: "bg-orange-500/20 text-orange-300",
+  DELIVERED: "bg-emerald-400/15 text-emerald-300",
+  COMPLETED: "bg-emerald-400/15 text-emerald-300",
+  CANCELLED: "bg-red-400/15 text-red-300",
+  RETURNED: "bg-white/10 text-emerald-100/70",
+};
+
+/** Legacy DELIVERED counts as COMPLETED in the new flow. */
+function flowCode(row: Row): string {
+  const code = orderStatusCode(row);
+  return code === "DELIVERED" ? "COMPLETED" : code;
+}
+
+const FALLBACK_TRANSITIONS: Record<string, string[]> = {
+  NEW: ["CONFIRMED", "CANCELLED"],
+  CONFIRMED: ["PREPARING", "NEW", "CANCELLED"],
+  PREPARING: ["SHIPPING", "CONFIRMED", "CANCELLED"],
+  SHIPPING: ["COMPLETED", "PREPARING", "CANCELLED"],
+  COMPLETED: ["SHIPPING"],
+  CANCELLED: ["NEW"],
+};
+
+function allowedTransitions(row: Row): string[] {
+  const raw = pick(row, ["allowed_transitions", "transitions"]);
+  if (Array.isArray(raw) && raw.length > 0) {
+    const codes = raw
+      .map((t) => {
+        if (typeof t === "string") return t.toUpperCase();
+        if (t && typeof t === "object") {
+          const o = t as Row;
+          return String(pick(o, ["code", "status_code", "status", "to", "value"]) ?? "")
+            .toUpperCase();
+        }
+        return "";
+      })
+      .map((c) => (c === "DELIVERED" ? "COMPLETED" : c))
+      .filter((c) => c && c !== flowCode(row));
+    if (codes.length > 0) return Array.from(new Set(codes));
+  }
+  return FALLBACK_TRANSITIONS[flowCode(row)] ?? [];
+}
+
+function transitionLabel(from: string, to: string): string {
+  if (to === "CANCELLED") return "Hủy đơn";
+  if (from === "CANCELLED" && to === "NEW") return "Mở lại đơn";
+  const fromIdx = ORDER_FLOW.findIndex((s) => s.value === from);
+  const toIdx = ORDER_FLOW.findIndex((s) => s.value === to);
+  if (toIdx >= 0 && fromIdx >= 0 && toIdx < fromIdx) {
+    return `Quay lại: ${STATUS_LABEL[to] ?? to}`;
+  }
+  return STATUS_LABEL[to] ?? to;
+}
+
+function sourceLabel(row: Row): string {
+  const code = String(pick(row, ["source_code", "source", "channel"]) ?? "").toUpperCase();
+  if (!code) return "—";
+  if (code === "STORE" || code === "OFFLINE") return "Tại shop";
+  if (["ONLINE", "WEBSITE", "WEB"].includes(code)) return "Website";
+  return code;
+}
+
+function staffName(row: Row, keys: string[]): string {
+  const v = pick(row, keys);
+  if (!v) return "";
+  if (typeof v === "object") {
+    const o = v as Row;
+    return String(pick(o, ["full_name", "name", "username"]) ?? "");
+  }
+  return /^\d+$/.test(String(v)) ? "" : String(v);
+}
+
+const saleStaffName = (o: Row) =>
+  staffName(o, ["sale_staff_name", "sales_staff_name", "sold_by_name", "sale_staff", "sales_staff", "sold_by"]);
+const deliveryName = (o: Row) =>
+  staffName(o, ["delivery_staff_name", "shipper_name", "delivery_staff", "shipper", "assigned_to_name", "assigned_to"]);
+const cashName = (o: Row) =>
+  staffName(o, ["cash_holder_name", "money_holder_name", "cash_holder", "money_holder"]);
+
+type ItemDraft = {
+  key: string;
+  variantId: string;
+  label: string;
+  quantity: string;
+  unitPrice: string;
+};
+
+type OrderDraft = {
+  customerName: string;
+  customerPhone: string;
+  address: string;
+  batchCode: string;
+  saleStaff: string;
+  deliveryStaff: string;
+  cashHolder: string;
+  shippingFee: string;
+  discount: string;
+  note: string;
+  items: ItemDraft[];
+};
+
+let itemKeySeq = 0;
+const newItem = (): ItemDraft => ({
+  key: `item-${++itemKeySeq}`,
+  variantId: "",
+  label: "",
+  quantity: "1",
+  unitPrice: "",
+});
+
+function itemsFromOrder(o: Row): ItemDraft[] {
+  const items = Array.isArray(o.items) ? (o.items as Row[]) : [];
+  return items.map((i) => {
+    const variantId = idOf(
+      pick(i, ["product_variant_id", "variant_id", "product_variant", "variant"]),
+    );
+    const name = textOf(
+      pick(i, ["product_name_snapshot", "product_name", "name", "sku_snapshot", "sku"]),
+    );
+    const volume = pick(i, ["volume_ml"]);
+    return {
+      key: `item-${++itemKeySeq}`,
+      variantId: variantId ? String(variantId) : "",
+      label: `${name}${volume ? ` ${textOf(volume)}ml` : ""}`,
+      quantity: String(toNumber(i.quantity ?? 1) || 1),
+      unitPrice: String(
+        Math.round(toNumber(pick(i, ["unit_price", "price", "sale_price"]) ?? 0)),
+      ),
+    };
+  });
+}
+
 function draftFromOrder(o: Row): OrderDraft {
-  const fee = pick(o, ["shipping_fee", "ship_fee", "delivery_fee"]);
-  const points = pick(o, ["customer_points", "points", "loyalty_points", "points_earned"]);
+  const amount = (keys: string[]) => {
+    const v = pick(o, keys);
+    return v === undefined ? "" : String(Math.round(toNumber(v)));
+  };
   return {
-    status: orderStatusCode(o),
-    note: String(o.internal_note ?? ""),
-    cashHolder: cashHolderName(o),
-    deliveryStaff: deliveryStaffName(o),
-    shippingFee: fee === undefined ? "" : String(Math.round(Number(fee)) || 0),
-    customerPoints: points === undefined ? "" : String(points),
+    customerName: String(pick(o, ["customer_name", "name"]) ?? ""),
+    customerPhone: String(pick(o, ["customer_phone", "phone"]) ?? ""),
+    address: String(pick(o, ["shipping_address", "address", "customer_address"]) ?? ""),
+    batchCode: String(pick(o, ["batch_code", "batch"]) ?? ""),
+    saleStaff: saleStaffName(o),
+    deliveryStaff: deliveryName(o),
+    cashHolder: cashName(o),
+    shippingFee: amount(["shipping_fee", "ship_fee", "delivery_fee"]),
+    discount: amount(["discount_amount", "discount"]),
+    note: String(pick(o, ["internal_note", "note"]) ?? ""),
+    items: itemsFromOrder(o),
   };
 }
+
+const emptyDraft = (): OrderDraft => ({
+  customerName: "",
+  customerPhone: "",
+  address: "",
+  batchCode: "",
+  saleStaff: "",
+  deliveryStaff: "",
+  cashHolder: "",
+  shippingFee: "",
+  discount: "",
+  note: "",
+  items: [newItem()],
+});
 
 function itemsSummary(o: Row): string {
   const items = Array.isArray(o.items) ? (o.items as Row[]) : [];
@@ -77,6 +253,303 @@ function itemsSummary(o: Row): string {
         `${textOf(pick(i, ["product_name_snapshot", "product_name", "name", "sku_snapshot", "sku"]))} × ${textOf(i.quantity ?? 1)}`,
     )
     .join(" · ");
+}
+
+function Stepper({ row }: { row: Row }) {
+  const code = flowCode(row);
+  if (code === "CANCELLED") {
+    return (
+      <p className="rounded-2xl border border-red-400/40 bg-red-400/10 px-4 py-3 text-sm font-bold text-red-200">
+        Đơn đã hủy — bấm “Mở lại đơn” nếu muốn xử lý tiếp.
+      </p>
+    );
+  }
+  const currentIdx = ORDER_FLOW.findIndex((s) => s.value === code);
+  return (
+    <ol className="flex items-start" aria-label="Tiến trình đơn hàng">
+      {ORDER_FLOW.map((step, idx) => {
+        const done = currentIdx >= 0 && idx < currentIdx;
+        const current = idx === currentIdx;
+        return (
+          <li key={step.value} className="relative flex flex-1 flex-col items-center">
+            {idx > 0 && (
+              <span
+                aria-hidden
+                className={`absolute top-4 right-1/2 left-[-50%] h-0.5 ${
+                  done || current ? "bg-orange-500" : "bg-emerald-100/15"
+                }`}
+              />
+            )}
+            <span
+              aria-current={current ? "step" : undefined}
+              className={`relative z-10 flex size-8 items-center justify-center rounded-full border-2 text-xs font-black ${
+                done
+                  ? "border-orange-500 bg-orange-500 text-emerald-950"
+                  : current
+                    ? "border-orange-500 bg-[#0b1f13] text-orange-300 ring-4 ring-orange-500/20"
+                    : "border-emerald-100/25 bg-[#0b1f13] text-emerald-100/45"
+              }`}
+            >
+              {done ? <Check className="size-4" aria-hidden /> : idx + 1}
+            </span>
+            <span
+              className={`mt-2 px-1 text-center text-[11px] leading-tight font-semibold sm:text-xs ${
+                current
+                  ? "text-orange-300"
+                  : done
+                    ? "text-emerald-50"
+                    : "text-emerald-100/45"
+              }`}
+            >
+              {step.label}
+            </span>
+          </li>
+        );
+      })}
+    </ol>
+  );
+}
+
+function StaffSelect({
+  label,
+  value,
+  staff,
+  onChange,
+}: {
+  label: string;
+  value: string;
+  staff: StaffMember[];
+  onChange: (v: string) => void;
+}) {
+  const known = staff.some((s) => s.name === value);
+  return (
+    <label className={labelCls}>
+      {label}
+      <select
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        className={`${inputCls} mt-1.5`}
+      >
+        <option value="">— Chưa chọn —</option>
+        {!known && value && <option value={value}>{value}</option>}
+        {staff.map((s) => (
+          <option key={s.name} value={s.name}>
+            {s.name}
+          </option>
+        ))}
+      </select>
+    </label>
+  );
+}
+
+function OrderForm({
+  draft,
+  setDraft,
+  staff,
+  batches,
+  onUnauthorized,
+}: {
+  draft: OrderDraft;
+  setDraft: (d: OrderDraft) => void;
+  staff: StaffMember[];
+  batches: string[];
+  onUnauthorized: () => void;
+}) {
+  const set = (partial: Partial<OrderDraft>) => setDraft({ ...draft, ...partial });
+  const setItem = (key: string, partial: Partial<ItemDraft>) =>
+    set({
+      items: draft.items.map((i) => (i.key === key ? { ...i, ...partial } : i)),
+    });
+
+  const subtotal = draft.items.reduce(
+    (sum, i) =>
+      sum + (parseAmount(i.quantity) ?? 0) * (parseAmount(i.unitPrice) ?? 0),
+    0,
+  );
+  const total =
+    subtotal + (parseAmount(draft.shippingFee) ?? 0) - (parseAmount(draft.discount) ?? 0);
+
+  return (
+    <div>
+      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+        <label className={labelCls}>
+          Tên khách *
+          <input
+            value={draft.customerName}
+            onChange={(e) => set({ customerName: e.target.value })}
+            placeholder="Tên khách hàng"
+            className={`${inputCls} mt-1.5`}
+          />
+        </label>
+        <label className={labelCls}>
+          Số điện thoại *
+          <input
+            value={draft.customerPhone}
+            onChange={(e) => set({ customerPhone: e.target.value })}
+            placeholder="09xx xxx xxx"
+            inputMode="tel"
+            className={`${inputCls} mt-1.5`}
+          />
+        </label>
+        <label className={labelCls}>
+          Đợt (batch)
+          <input
+            value={draft.batchCode}
+            onChange={(e) => set({ batchCode: e.target.value })}
+            placeholder="VD: DOT-01"
+            list="order-batch-options"
+            className={`${inputCls} mt-1.5`}
+          />
+          <datalist id="order-batch-options">
+            {batches.map((b) => (
+              <option key={b} value={b} />
+            ))}
+          </datalist>
+        </label>
+        <label className={`${labelCls} sm:col-span-2 lg:col-span-3`}>
+          Địa chỉ giao
+          <input
+            value={draft.address}
+            onChange={(e) => set({ address: e.target.value })}
+            placeholder="Địa chỉ giao hàng"
+            className={`${inputCls} mt-1.5`}
+          />
+        </label>
+        <StaffSelect
+          label="Người bán / chốt đơn"
+          value={draft.saleStaff}
+          staff={staff}
+          onChange={(v) => set({ saleStaff: v })}
+        />
+        <StaffSelect
+          label="Người giao (trừ kho người này khi hoàn thành)"
+          value={draft.deliveryStaff}
+          staff={staff}
+          onChange={(v) => set({ deliveryStaff: v })}
+        />
+        <StaffSelect
+          label="Người giữ tiền"
+          value={draft.cashHolder}
+          staff={staff}
+          onChange={(v) => set({ cashHolder: v })}
+        />
+      </div>
+
+      <p className="mt-5 text-sm font-medium text-emerald-100/80">
+        Sản phẩm (gồm cả Combo / Gift Box) *
+      </p>
+      <div className="mt-2 space-y-3">
+        {draft.items.map((item) => (
+          <div
+            key={item.key}
+            className="grid gap-3 sm:grid-cols-[1fr_110px_160px_auto] sm:items-end"
+          >
+            <div className={labelCls}>
+              Sản phẩm / biến thể
+              <div className="mt-1.5">
+                <VariantPicker
+                  value={item.variantId}
+                  label={item.label}
+                  includeBundles
+                  placeholder="Tìm sản phẩm, combo, gift box, SKU…"
+                  onUnauthorized={onUnauthorized}
+                  onChange={(variantId, label, price) =>
+                    setItem(item.key, {
+                      variantId,
+                      label,
+                      ...(variantId && price !== undefined && price > 0
+                        ? { unitPrice: String(Math.round(price)) }
+                        : {}),
+                    })
+                  }
+                />
+              </div>
+            </div>
+            <label className={labelCls}>
+              Số lượng
+              <input
+                value={item.quantity}
+                onChange={(e) => setItem(item.key, { quantity: e.target.value })}
+                inputMode="numeric"
+                className={`${inputCls} mt-1.5`}
+              />
+            </label>
+            <label className={labelCls}>
+              Đơn giá (VNĐ)
+              <input
+                value={item.unitPrice}
+                onChange={(e) => setItem(item.key, { unitPrice: e.target.value })}
+                inputMode="numeric"
+                placeholder="0"
+                className={`${inputCls} mt-1.5`}
+              />
+            </label>
+            <button
+              type="button"
+              aria-label="Xóa dòng sản phẩm"
+              disabled={draft.items.length <= 1}
+              onClick={() =>
+                set({ items: draft.items.filter((i) => i.key !== item.key) })
+              }
+              className="flex h-11 items-center justify-center gap-1.5 rounded-full border border-emerald-100/20 px-4 text-sm font-semibold text-emerald-50 transition hover:bg-white/5 hover:text-red-300 disabled:opacity-40"
+            >
+              <Trash2 className="size-4" aria-hidden /> Xóa
+            </button>
+          </div>
+        ))}
+      </div>
+      <button
+        type="button"
+        onClick={() => set({ items: [...draft.items, newItem()] })}
+        className={`${smallBtnCls} mt-3`}
+      >
+        <Plus className="size-4" aria-hidden /> Thêm sản phẩm
+      </button>
+
+      <div className="mt-5 grid gap-3 sm:grid-cols-3">
+        <label className={labelCls}>
+          Phí ship (VNĐ)
+          <input
+            value={draft.shippingFee}
+            onChange={(e) => set({ shippingFee: e.target.value })}
+            inputMode="numeric"
+            placeholder="0"
+            className={`${inputCls} mt-1.5`}
+          />
+        </label>
+        <label className={labelCls}>
+          Giảm giá (VNĐ)
+          <input
+            value={draft.discount}
+            onChange={(e) => set({ discount: e.target.value })}
+            inputMode="numeric"
+            placeholder="0"
+            className={`${inputCls} mt-1.5`}
+          />
+        </label>
+        <div className={labelCls}>
+          Tổng tiền (tạm tính)
+          <p className="mt-1.5 flex h-11 items-center rounded-xl border border-orange-500/40 bg-orange-500/10 px-3.5 text-base font-black text-orange-200">
+            {formatVND(total)}
+          </p>
+          <span className="mt-1 block text-xs font-normal text-emerald-100/50">
+            Tiền hàng {formatVND(subtotal)} + ship − giảm giá
+          </span>
+        </div>
+      </div>
+
+      <label className={`${labelCls} mt-4`}>
+        Ghi chú nội bộ
+        <textarea
+          value={draft.note}
+          onChange={(e) => set({ note: e.target.value })}
+          rows={2}
+          placeholder="Ghi chú cho nhân viên…"
+          className={`${textareaCls} mt-1.5`}
+        />
+      </label>
+    </div>
+  );
 }
 
 export default function OrdersSection({
@@ -95,120 +568,280 @@ export default function OrdersSection({
     refreshNonce,
     querySeed,
   });
-  const [expandedId, setExpandedId] = useState<string | null>(null);
-  const [drafts, setDrafts] = useState<Record<string, OrderDraft>>({});
-  const [savingId, setSavingId] = useState<string | null>(null);
-  const [togglingId, setTogglingId] = useState<string | null>(null);
+  const [batches, setBatches] = useState<{ code: string; count: number }[]>([]);
   const [msg, setMsg] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  const staffByName = (name: string) => staff.find((s) => s.name === name);
+  const [creating, setCreating] = useState(false);
+  const [createDraft, setCreateDraft] = useState<OrderDraft>(emptyDraft);
+  const [saving, setSaving] = useState(false);
 
-  const mergeOrder = (id: string, patch: Row) =>
-    list.setRows((rows) =>
-      rows.map((o) => (String(o.id) === id ? { ...o, ...patch } : o)),
-    );
+  const [detail, setDetail] = useState<Row | null>(null);
+  const [detailDraft, setDetailDraft] = useState<OrderDraft | null>(null);
+  const [detailLoading, setDetailLoading] = useState(false);
+  const [transitioning, setTransitioning] = useState<string | null>(null);
 
-  const saveOrder = async (order: Row) => {
-    const id = String(order.id);
-    const draft = drafts[id] ?? draftFromOrder(order);
-    setSavingId(id);
-    setMsg(null);
-    setError(null);
-    const cashHolder = staffByName(draft.cashHolder);
-    const delivery = staffByName(draft.deliveryStaff);
+  const fetchBatches = useCallback(async () => {
+    const data = await apiFetch<unknown>("/admin/orders/batches/?page_size=100");
+    return asList<Row>(unwrapEnvelope(data))
+      .map((r) => ({
+        code: String(pick(r, ["batch_code", "batch", "code"]) ?? ""),
+        count: toNumber(r.orders_count ?? 0),
+      }))
+      .filter((b) => b.code);
+  }, []);
+
+  const loadBatches = useCallback(async () => {
     try {
-      const updated = unwrapEnvelope<Row>(
-        await apiFetch<unknown>(`/admin/orders/${order.id}/`, {
-          method: "PATCH",
-          body: JSON.stringify({
-            ...(draft.status ? { status_code: draft.status } : {}),
-            internal_note: draft.note,
-            ...(draft.cashHolder
-              ? {
-                  cash_holder_name: draft.cashHolder,
-                  ...(cashHolder?.id ? { cash_holder_id: cashHolder.id } : {}),
-                }
-              : {}),
-            ...(draft.deliveryStaff
-              ? {
-                  delivery_staff_name: draft.deliveryStaff,
-                  ...(delivery?.id ? { delivery_staff_id: delivery.id } : {}),
-                }
-              : {}),
-            ...(draft.shippingFee.trim() !== ""
-              ? { shipping_fee: Number(draft.shippingFee) }
-              : {}),
-            ...(draft.customerPoints.trim() !== ""
-              ? { customer_points: Number(draft.customerPoints) }
-              : {}),
-          }),
-        }),
-      );
-      mergeOrder(id, {
-        ...(updated && typeof updated === "object" ? updated : {}),
-        status_code: draft.status || orderStatusCode(order),
-        internal_note: draft.note,
-        cash_holder_name: draft.cashHolder || cashHolderName(order),
-        delivery_staff_name: draft.deliveryStaff || deliveryStaffName(order),
-        ...(draft.shippingFee.trim() !== ""
-          ? { shipping_fee: Number(draft.shippingFee) }
+      setBatches(await fetchBatches());
+    } catch (err) {
+      if (is401(err)) onUnauthorized();
+      // Batch filter/options are optional; the list still works.
+    }
+  }, [fetchBatches, onUnauthorized]);
+
+  useEffect(() => {
+    let cancelled = false;
+    fetchBatches()
+      .then((options) => {
+        if (!cancelled) setBatches(options);
+      })
+      .catch((err: unknown) => {
+        if (!cancelled && is401(err)) onUnauthorized();
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [fetchBatches, onUnauthorized, refreshNonce]);
+
+  const batchCodes = useMemo(() => batches.map((b) => b.code), [batches]);
+  const staffByName = useCallback(
+    (name: string) => staff.find((s) => s.name === name),
+    [staff],
+  );
+
+  const orderBody = useCallback(
+    (draft: OrderDraft): Row => {
+      const sale = staffByName(draft.saleStaff);
+      const delivery = staffByName(draft.deliveryStaff);
+      const cash = staffByName(draft.cashHolder);
+      return {
+        customer_name: draft.customerName.trim(),
+        customer_phone: draft.customerPhone.trim(),
+        shipping_address: draft.address.trim(),
+        batch_code: draft.batchCode.trim(),
+        ...(draft.saleStaff
+          ? {
+              sale_staff_name: draft.saleStaff,
+              ...(sale?.id
+                ? { sale_staff_id: sale.id, sales_staff_id: sale.id, sold_by_id: sale.id }
+                : {}),
+            }
           : {}),
-      });
-      setMsg(`Đã cập nhật đơn ${textOf(order.order_no ?? order.id)}.`);
+        ...(draft.deliveryStaff
+          ? {
+              delivery_staff_name: draft.deliveryStaff,
+              ...(delivery?.id ? { delivery_staff_id: delivery.id } : {}),
+            }
+          : {}),
+        ...(draft.cashHolder
+          ? {
+              cash_holder_name: draft.cashHolder,
+              ...(cash?.id ? { cash_holder_id: cash.id } : {}),
+            }
+          : {}),
+        shipping_fee: parseAmount(draft.shippingFee) ?? 0,
+        discount_amount: parseAmount(draft.discount) ?? 0,
+        discount: parseAmount(draft.discount) ?? 0,
+        internal_note: draft.note,
+        items: draft.items
+          .filter((i) => i.variantId)
+          .map((i) => ({
+            product_variant_id: Number(i.variantId),
+            variant_id: Number(i.variantId),
+            quantity: Math.max(1, parseAmount(i.quantity) ?? 1),
+            unit_price: parseAmount(i.unitPrice) ?? 0,
+          })),
+      };
+    },
+    [staffByName],
+  );
+
+  const validate = (draft: OrderDraft, requirePhone = false): string | null => {
+    if (!draft.customerName.trim()) return "Vui lòng nhập tên khách hàng.";
+    if (requirePhone && !draft.customerPhone.trim()) {
+      return "Vui lòng nhập số điện thoại khách hàng.";
+    }
+    if (!draft.items.some((i) => i.variantId)) {
+      return "Vui lòng chọn ít nhất một sản phẩm (hoặc combo/gift box).";
+    }
+    return null;
+  };
+
+  const createOrder = async () => {
+    const problem = validate(createDraft, true);
+    if (problem) return setError(problem);
+    setSaving(true);
+    setMsg(null);
+    setError(null);
+    try {
+      const created = unwrapEnvelope<Row>(
+        await apiFetch<unknown>("/admin/orders/", {
+          method: "POST",
+          body: JSON.stringify({ source_code: "STORE", ...orderBody(createDraft) }),
+        }),
+      );
+      setCreating(false);
+      setCreateDraft(emptyDraft());
+      setMsg(
+        `Đã tạo đơn offline ${textOf(
+          created && typeof created === "object"
+            ? (created.order_no ?? created.id)
+            : "",
+        )}.`,
+      );
+      list.reload();
+      void loadBatches();
     } catch (err) {
       if (is401(err)) return onUnauthorized();
-      setError(errorText(err, "Cập nhật đơn thất bại."));
+      setError(errorText(err, "Tạo đơn offline thất bại."));
     } finally {
-      setSavingId(null);
+      setSaving(false);
     }
   };
 
-  const toggleFlag = async (
-    order: Row,
-    flag: "confirmed" | "delivered" | "fundTransferred",
-    label: string,
-  ) => {
-    const id = String(order.id);
-    const current = orderFlags(order)[flag];
-    const body = flagPatchBody(order, flag, !current);
-    setTogglingId(`${id}-${flag}`);
+  const openDetail = async (order: Row) => {
+    setDetail(order);
+    setDetailDraft(draftFromOrder(order));
+    setDetailLoading(true);
+    setMsg(null);
+    setError(null);
+    try {
+      const fresh = unwrapEnvelope<Row>(
+        await apiFetch<unknown>(`/admin/orders/${order.id}/`),
+      );
+      if (fresh && typeof fresh === "object" && Object.keys(fresh).length > 0) {
+        const merged = { ...order, ...fresh };
+        setDetail(merged);
+        setDetailDraft(draftFromOrder(merged));
+      }
+    } catch (err) {
+      if (is401(err)) return onUnauthorized();
+      // Keep editing from the list row if detail fetch fails.
+      setError(`Chưa tải được chi tiết mới nhất: ${errorText(err, "lỗi máy chủ")}`);
+    } finally {
+      setDetailLoading(false);
+    }
+  };
+
+  const saveDetail = async () => {
+    if (!detail || !detailDraft) return;
+    const problem = validate(detailDraft);
+    if (problem) return setError(problem);
+    setSaving(true);
     setMsg(null);
     setError(null);
     try {
       const updated = unwrapEnvelope<Row>(
-        await apiFetch<unknown>(`/admin/orders/${order.id}/`, {
+        await apiFetch<unknown>(`/admin/orders/${detail.id}/`, {
           method: "PATCH",
-          body: JSON.stringify(body),
+          body: JSON.stringify(orderBody(detailDraft)),
         }),
       );
-      mergeOrder(id, {
-        ...(updated && typeof updated === "object" ? updated : {}),
-        ...body,
-      });
-      setDrafts((d) => {
-        const draft = d[id];
-        if (!draft || typeof body.status_code !== "string") return d;
-        return { ...d, [id]: { ...draft, status: body.status_code } };
-      });
-      setMsg(`Đơn ${textOf(order.order_no ?? order.id)}: ${label} → ${!current ? "BẬT" : "TẮT"}.`);
+      const merged =
+        updated && typeof updated === "object" && Object.keys(updated).length > 0
+          ? { ...detail, ...updated }
+          : detail;
+      setDetail(merged);
+      setDetailDraft(draftFromOrder(merged));
+      setMsg(`Đã lưu đơn ${textOf(merged.order_no ?? merged.id)}.`);
+      list.reload();
+      void loadBatches();
     } catch (err) {
       if (is401(err)) return onUnauthorized();
-      setError(`Không cập nhật được ${label}: ${errorText(err, "lỗi máy chủ")}`);
+      setError(errorText(err, "Lưu đơn thất bại."));
     } finally {
-      setTogglingId(null);
+      setSaving(false);
     }
   };
+
+  const transition = async (to: string) => {
+    if (!detail) return;
+    const orderNo = textOf(detail.order_no ?? detail.id);
+    if (to === "COMPLETED") {
+      const who = deliveryName(detail) || detailDraft?.deliveryStaff || "";
+      const ok = window.confirm(
+        `Hoàn thành đơn ${orderNo}?\n\nTồn kho sẽ bị trừ ngay từ kho của người giao${
+          who ? ` (${who})` : ""
+        } — combo/gift box trừ theo từng sản phẩm thành phần. Hãy chắc chắn đã giao và nhận tiền.`,
+      );
+      if (!ok) return;
+    } else if (to === "CANCELLED") {
+      if (!window.confirm(`Hủy đơn ${orderNo}? Đơn đã trừ kho (nếu có) sẽ được hoàn tồn.`)) {
+        return;
+      }
+    } else if (flowCode(detail) === "CANCELLED" && to === "NEW") {
+      if (!window.confirm(`Mở lại đơn ${orderNo} về trạng thái Mới?`)) return;
+    }
+    setTransitioning(to);
+    setMsg(null);
+    setError(null);
+    try {
+      const updated = unwrapEnvelope<Row>(
+        await apiFetch<unknown>(`/admin/orders/${detail.id}/`, {
+          method: "PATCH",
+          body: JSON.stringify({ status_code: to, status: to }),
+        }),
+      );
+      const merged =
+        updated && typeof updated === "object" && Object.keys(updated).length > 0
+          ? { ...detail, ...updated }
+          : { ...detail, status_code: to, allowed_transitions: undefined };
+      setDetail(merged);
+      setDetailDraft(draftFromOrder(merged));
+      setMsg(
+        `Đơn ${orderNo}: ${STATUS_LABEL[flowCode(detail)] ?? flowCode(detail)} → ${
+          STATUS_LABEL[to] ?? to
+        }.`,
+      );
+      list.reload();
+    } catch (err) {
+      if (is401(err)) return onUnauthorized();
+      setError(
+        `Không chuyển được trạng thái sang ${STATUS_LABEL[to] ?? to}: ${errorText(err, "lỗi máy chủ")}`,
+      );
+    } finally {
+      setTransitioning(null);
+    }
+  };
+
+  const patchExtra = (partial: Record<string, string>) =>
+    list.patch({ extra: { ...list.filters.extra, ...partial } });
 
   return (
     <section>
-      <h2 className="text-2xl font-black tracking-tight text-white uppercase italic">
-        Đơn hàng
-      </h2>
-      <p className="mt-1 text-sm text-emerald-100/60">
-        Lọc và phân trang trên máy chủ — chỉ tải một trang mỗi lần. Bấm “Chi tiết” để
-        chốt đơn, giao hàng, chuyển quỹ và sửa thông tin.
-      </p>
+      <div className="flex flex-wrap items-start gap-3">
+        <div className="min-w-56 flex-1">
+          <h2 className="text-2xl font-black tracking-tight text-white uppercase italic">
+            Đơn hàng
+          </h2>
+          <p className="mt-1 text-sm text-emerald-100/60">
+            Mới → Đã xác nhận → Chuẩn bị giao → Đang giao → Hoàn thành (trừ tồn kho
+            người giao). Lọc/phân trang trên máy chủ.
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={() => {
+            setCreating(true);
+            setMsg(null);
+            setError(null);
+          }}
+          className={primaryBtnCls}
+        >
+          <Plus className="size-4" aria-hidden /> Tạo đơn offline
+        </button>
+      </div>
 
       <div className="mt-5">
         <FilterBar
@@ -222,12 +855,45 @@ export default function OrdersSection({
             { value: "-order_total", label: "Tổng tiền cao → thấp" },
             { value: "order_total", label: "Tổng tiền thấp → cao" },
             { value: "customer_name", label: "Tên khách A–Z" },
+            { value: "batch_code", label: "Theo đợt (batch)" },
           ]}
-        />
+        >
+          <label className={labelCls}>
+            Đợt (batch)
+            <select
+              value={list.filters.extra.batch_code ?? ""}
+              onChange={(e) =>
+                patchExtra({ batch_code: e.target.value, batch: e.target.value })
+              }
+              className={`${inputCls} mt-1.5`}
+            >
+              <option value="">Tất cả các đợt</option>
+              {batches.map((b) => (
+                <option key={b.code} value={b.code}>
+                  {b.code} ({b.count.toLocaleString("vi-VN")} đơn)
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className={labelCls}>
+            Nguồn đơn
+            <select
+              value={list.filters.extra.source_code ?? ""}
+              onChange={(e) =>
+                patchExtra({ source_code: e.target.value, source: e.target.value })
+              }
+              className={`${inputCls} mt-1.5`}
+            >
+              <option value="">Tất cả nguồn</option>
+              <option value="STORE">Tại shop</option>
+              <option value="ONLINE">Website</option>
+            </select>
+          </label>
+        </FilterBar>
       </div>
 
       <div className="mt-4 space-y-3">
-        {error && <Notice kind="error">{error}</Notice>}
+        {error && !detail && !creating && <Notice kind="error">{error}</Notice>}
         {msg && <Notice kind="success">{msg}</Notice>}
         {list.error && <Notice kind="error">{list.error}</Notice>}
       </div>
@@ -239,42 +905,39 @@ export default function OrdersSection({
           <EmptyRow label="Không có đơn hàng nào khớp bộ lọc." />
         ) : (
           <div className={tableWrapCls}>
-            <table className="w-full min-w-[980px] text-left text-sm">
+            <table className="w-full min-w-[1080px] text-left text-sm">
               <thead>
                 <tr className="border-b border-emerald-400/15 text-xs tracking-widest text-orange-400 uppercase">
                   <th className={thCls}>Đơn / Ngày</th>
                   <th className={thCls}>Khách hàng</th>
                   <th className={thCls}>Sản phẩm</th>
+                  <th className={thCls}>Đợt</th>
+                  <th className={thCls}>Nguồn</th>
                   <th className={`${thCls} text-right`}>Tổng tiền</th>
                   <th className={thCls}>Trạng thái</th>
-                  <th className={thCls}>Cờ xử lý</th>
                   <th className={`${thCls} text-right`}>Thao tác</th>
                 </tr>
               </thead>
               <tbody>
                 {list.rows.map((o) => {
-                  const id = String(o.id);
-                  const flags = orderFlags(o);
-                  const expanded = expandedId === id;
-                  const draft = drafts[id] ?? draftFromOrder(o);
-                  const statusKnown = ORDER_STATUS_OPTIONS.some(
-                    (s) => s.value === draft.status,
-                  );
-                  return [
+                  const code = flowCode(o);
+                  return (
                     <tr
-                      key={id}
-                      className={`border-b border-white/5 ${expanded ? "bg-orange-500/[0.04]" : ""}`}
+                      key={String(o.id)}
+                      className="border-b border-white/5 last:border-0 hover:bg-white/[0.02]"
                     >
                       <td className={tdCls}>
                         <p className="font-semibold whitespace-nowrap text-emerald-50">
-                          {textOf(o.order_no ?? `#${id}`)}
+                          {textOf(o.order_no ?? `#${textOf(o.id)}`)}
                         </p>
                         <p className="mt-0.5 text-xs whitespace-nowrap text-emerald-100/55">
                           {formatDate(pick(o, ["order_date", "created_at"]))}
                         </p>
                       </td>
                       <td className={tdCls}>
-                        <p className="font-medium text-emerald-50">{textOf(o.customer_name)}</p>
+                        <p className="font-medium text-emerald-50">
+                          {textOf(o.customer_name)}
+                        </p>
                         <p className="mt-0.5 text-xs text-emerald-100/55">
                           {textOf(o.customer_phone)}
                         </p>
@@ -282,239 +945,39 @@ export default function OrdersSection({
                       <td className={`${tdCls} max-w-72 text-emerald-100/75`}>
                         <span className="line-clamp-2">{itemsSummary(o)}</span>
                       </td>
-                      <td className={`${tdCls} text-right font-bold whitespace-nowrap text-orange-200`}>
+                      <td className={`${tdCls} whitespace-nowrap text-emerald-100/75`}>
+                        {textOf(pick(o, ["batch_code", "batch"]))}
+                      </td>
+                      <td className={`${tdCls} whitespace-nowrap text-emerald-100/75`}>
+                        {sourceLabel(o)}
+                      </td>
+                      <td
+                        className={`${tdCls} text-right font-bold whitespace-nowrap text-orange-200`}
+                      >
                         {formatVND(orderTotal(o))}
                       </td>
                       <td className={tdCls}>
-                        <span className="inline-flex rounded-full bg-emerald-400/15 px-2.5 py-1 text-xs font-bold whitespace-nowrap text-emerald-300">
-                          {textOf(pick(o, ["status_name"])) !== "—"
-                            ? textOf(o.status_name)
-                            : (ORDER_STATUS_OPTIONS.find(
-                                (s) => s.value === orderStatusCode(o),
-                              )?.label ?? orderStatusCode(o) ?? "—")}
-                        </span>
-                      </td>
-                      <td className={tdCls}>
-                        <span className="flex flex-wrap gap-1.5 text-[11px] font-black tracking-wide uppercase">
-                          {(
-                            [
-                              ["CHỐT", flags.confirmed],
-                              ["GIAO", flags.delivered],
-                              ["QUỸ", flags.fundTransferred],
-                            ] as const
-                          ).map(([label, on]) => (
-                            <span
-                              key={label}
-                              className={`rounded-full px-2 py-1 ${on ? "bg-orange-500 text-black" : "bg-white/5 text-emerald-100/45"}`}
-                            >
-                              {label}
-                            </span>
-                          ))}
+                        <span
+                          className={`inline-flex rounded-full px-2.5 py-1 text-xs font-bold whitespace-nowrap ${
+                            STATUS_PILL[code] ?? "bg-white/10 text-emerald-100/70"
+                          }`}
+                        >
+                          {STATUS_LABEL[code] ?? textOf(pick(o, ["status_name"]))}
                         </span>
                       </td>
                       <td className={tdCls}>
                         <div className="flex justify-end">
                           <button
                             type="button"
-                            aria-expanded={expanded}
-                            onClick={() => setExpandedId(expanded ? null : id)}
+                            onClick={() => void openDetail(o)}
                             className={smallBtnCls}
                           >
                             Chi tiết
-                            <ChevronDown
-                              className={`size-4 transition ${expanded ? "rotate-180" : ""}`}
-                              aria-hidden
-                            />
                           </button>
                         </div>
                       </td>
-                    </tr>,
-                    expanded ? (
-                      <tr key={`${id}-detail`} className="border-b border-white/5 bg-black/25">
-                        <td colSpan={7} className="px-5 py-5">
-                          <div className="grid gap-2 text-sm text-emerald-100/70 sm:grid-cols-2">
-                            <p>
-                              <strong className="text-emerald-50">Địa chỉ:</strong>{" "}
-                              {textOf(o.shipping_address)}
-                            </p>
-                            <p>
-                              <strong className="text-emerald-50">Sản phẩm:</strong>{" "}
-                              {itemsSummary(o)}
-                            </p>
-                            {Boolean(o.customer_note) && (
-                              <p className="italic sm:col-span-2">
-                                Khách ghi: {textOf(o.customer_note)}
-                              </p>
-                            )}
-                          </div>
-
-                          <div
-                            className="mt-4 flex flex-wrap gap-2"
-                            aria-label="Cờ trạng thái đơn"
-                          >
-                            {(
-                              [
-                                { key: "confirmed", label: "CHỐT ĐƠN", value: flags.confirmed },
-                                { key: "delivered", label: "ĐÃ GIAO", value: flags.delivered },
-                                {
-                                  key: "fundTransferred",
-                                  label: "ĐÃ CHUYỂN QUỸ",
-                                  value: flags.fundTransferred,
-                                },
-                              ] as const
-                            ).map((f) => (
-                              <button
-                                key={f.key}
-                                type="button"
-                                role="switch"
-                                aria-checked={f.value}
-                                disabled={togglingId === `${id}-${f.key}`}
-                                onClick={() => void toggleFlag(o, f.key, f.label)}
-                                className={`inline-flex h-10 items-center gap-2 rounded-full border-2 px-4 text-xs font-black tracking-wider uppercase italic transition disabled:opacity-50 ${
-                                  f.value
-                                    ? "border-orange-500 bg-orange-500 text-black"
-                                    : "border-emerald-100/25 text-emerald-100/60 hover:border-orange-500/60 hover:text-orange-300"
-                                }`}
-                              >
-                                {togglingId === `${id}-${f.key}` ? (
-                                  <LoaderCircle className="size-4 animate-spin" aria-hidden />
-                                ) : (
-                                  <span
-                                    aria-hidden
-                                    className={`size-2.5 rounded-full ${f.value ? "bg-black" : "bg-emerald-100/40"}`}
-                                  />
-                                )}
-                                {f.label}
-                              </button>
-                            ))}
-                          </div>
-
-                          <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-                            <label className={labelCls}>
-                              Người giữ tiền
-                              <select
-                                value={draft.cashHolder}
-                                onChange={(e) =>
-                                  setDrafts((d) => ({
-                                    ...d,
-                                    [id]: { ...draft, cashHolder: e.target.value },
-                                  }))
-                                }
-                                className={`${inputCls} mt-1.5`}
-                              >
-                                <option value="">— Chưa chọn —</option>
-                                {staff.map((s) => (
-                                  <option key={s.name} value={s.name}>
-                                    {s.name}
-                                  </option>
-                                ))}
-                              </select>
-                            </label>
-                            <label className={labelCls}>
-                              Nhân viên giao hàng
-                              <select
-                                value={draft.deliveryStaff}
-                                onChange={(e) =>
-                                  setDrafts((d) => ({
-                                    ...d,
-                                    [id]: { ...draft, deliveryStaff: e.target.value },
-                                  }))
-                                }
-                                className={`${inputCls} mt-1.5`}
-                              >
-                                <option value="">— Chưa chọn —</option>
-                                {staff.map((s) => (
-                                  <option key={s.name} value={s.name}>
-                                    {s.name}
-                                  </option>
-                                ))}
-                              </select>
-                            </label>
-                            <label className={labelCls}>
-                              Phí ship (VNĐ)
-                              <input
-                                value={draft.shippingFee}
-                                onChange={(e) =>
-                                  setDrafts((d) => ({
-                                    ...d,
-                                    [id]: { ...draft, shippingFee: e.target.value },
-                                  }))
-                                }
-                                placeholder="0 = free ship 3km"
-                                inputMode="numeric"
-                                className={`${inputCls} mt-1.5`}
-                              />
-                            </label>
-                            <label className={labelCls}>
-                              Điểm khách (theo SĐT)
-                              <input
-                                value={draft.customerPoints}
-                                onChange={(e) =>
-                                  setDrafts((d) => ({
-                                    ...d,
-                                    [id]: { ...draft, customerPoints: e.target.value },
-                                  }))
-                                }
-                                placeholder="Điểm tích lũy"
-                                inputMode="numeric"
-                                className={`${inputCls} mt-1.5`}
-                              />
-                            </label>
-                          </div>
-
-                          <div className="mt-4 grid gap-3 md:grid-cols-[240px_1fr_auto] md:items-end">
-                            <label className={labelCls}>
-                              Trạng thái
-                              <select
-                                value={draft.status}
-                                onChange={(e) =>
-                                  setDrafts((d) => ({
-                                    ...d,
-                                    [id]: { ...draft, status: e.target.value },
-                                  }))
-                                }
-                                className={`${inputCls} mt-1.5`}
-                              >
-                                {!statusKnown && draft.status && (
-                                  <option value={draft.status}>{draft.status}</option>
-                                )}
-                                {ORDER_STATUS_OPTIONS.map((s) => (
-                                  <option key={s.value} value={s.value}>
-                                    {s.label} ({s.value})
-                                  </option>
-                                ))}
-                              </select>
-                            </label>
-                            <label className={labelCls}>
-                              Ghi chú nội bộ
-                              <input
-                                value={draft.note}
-                                onChange={(e) =>
-                                  setDrafts((d) => ({
-                                    ...d,
-                                    [id]: { ...draft, note: e.target.value },
-                                  }))
-                                }
-                                placeholder="Ghi chú cho nhân viên…"
-                                className={`${inputCls} mt-1.5`}
-                              />
-                            </label>
-                            <button
-                              type="button"
-                              disabled={savingId === id}
-                              onClick={() => void saveOrder(o)}
-                              className={primaryBtnCls}
-                            >
-                              {savingId === id && (
-                                <LoaderCircle className="size-4 animate-spin" aria-hidden />
-                              )}
-                              Lưu đơn
-                            </button>
-                          </div>
-                        </td>
-                      </tr>
-                    ) : null,
-                  ];
+                    </tr>
+                  );
                 })}
               </tbody>
             </table>
@@ -522,6 +985,219 @@ export default function OrdersSection({
         )}
         <Pager list={list} />
       </div>
+
+      {creating && (
+        <div className="fixed inset-0 z-50 flex items-end justify-center sm:items-center sm:p-6">
+          <button
+            type="button"
+            aria-label="Đóng form tạo đơn"
+            onClick={() => setCreating(false)}
+            className="absolute inset-0 bg-black/70"
+          />
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="Tạo đơn offline"
+            className="relative max-h-[92vh] w-full max-w-4xl overflow-y-auto rounded-t-3xl border border-emerald-400/20 bg-[#0b1f13] p-5 shadow-2xl shadow-black/60 sm:rounded-3xl sm:p-6"
+          >
+            <div className="flex items-start gap-3">
+              <div className="min-w-0 flex-1">
+                <h3 className="text-lg font-black tracking-tight text-white uppercase italic">
+                  Tạo đơn offline
+                </h3>
+                <p className="mt-1 text-sm text-emerald-100/60">
+                  Đơn bán trực tiếp / qua điện thoại, Facebook, Zalo… Nguồn đơn:
+                  Offline.
+                </p>
+              </div>
+              <button
+                type="button"
+                aria-label="Đóng"
+                onClick={() => setCreating(false)}
+                className="flex size-11 shrink-0 items-center justify-center rounded-full border border-emerald-100/20 hover:bg-white/5"
+              >
+                <X className="size-5" aria-hidden />
+              </button>
+            </div>
+            {error && (
+              <div className="mt-4">
+                <Notice kind="error">{error}</Notice>
+              </div>
+            )}
+            <div className="mt-5">
+              <OrderForm
+                draft={createDraft}
+                setDraft={setCreateDraft}
+                staff={staff}
+                batches={batchCodes}
+                onUnauthorized={onUnauthorized}
+              />
+            </div>
+            <div className="mt-6 flex flex-wrap justify-end gap-3">
+              <button
+                type="button"
+                onClick={() => setCreating(false)}
+                className={ghostBtnCls}
+              >
+                Hủy bỏ
+              </button>
+              <button
+                type="button"
+                disabled={saving}
+                onClick={() => void createOrder()}
+                className={primaryBtnCls}
+              >
+                {saving && <LoaderCircle className="size-4 animate-spin" aria-hidden />}
+                Tạo đơn
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {detail && detailDraft && (
+        <div className="fixed inset-0 z-50 flex items-end justify-center sm:items-center sm:p-6">
+          <button
+            type="button"
+            aria-label="Đóng chi tiết đơn"
+            onClick={() => setDetail(null)}
+            className="absolute inset-0 bg-black/70"
+          />
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label={`Chi tiết đơn ${textOf(detail.order_no ?? detail.id)}`}
+            className="relative max-h-[92vh] w-full max-w-4xl overflow-y-auto rounded-t-3xl border border-emerald-400/20 bg-[#0b1f13] p-5 shadow-2xl shadow-black/60 sm:rounded-3xl sm:p-6"
+          >
+            <div className="flex items-start gap-3">
+              <div className="min-w-0 flex-1">
+                <h3 className="truncate text-lg font-black tracking-tight text-white uppercase italic">
+                  Đơn {textOf(detail.order_no ?? `#${textOf(detail.id)}`)}
+                  <span
+                    className={`ml-3 inline-flex rounded-full px-2.5 py-1 align-middle text-xs font-bold normal-case not-italic ${
+                      STATUS_PILL[flowCode(detail)] ?? "bg-white/10 text-emerald-100/70"
+                    }`}
+                  >
+                    {STATUS_LABEL[flowCode(detail)] ?? flowCode(detail)}
+                  </span>
+                </h3>
+                <p className="mt-1 text-sm text-emerald-100/60">
+                  {formatDate(pick(detail, ["order_date", "created_at"]))} · Nguồn{" "}
+                  {sourceLabel(detail)}
+                  {Boolean(pick(detail, ["batch_code", "batch"])) &&
+                    ` · Đợt ${textOf(pick(detail, ["batch_code", "batch"]))}`}
+                  {detailLoading && " · Đang tải chi tiết…"}
+                </p>
+                {(Boolean(detail.completed_at) || Boolean(detail.stock_deducted_at)) && (
+                  <p className="mt-1 text-sm text-emerald-100/60">
+                    {Boolean(detail.completed_at) &&
+                      `Hoàn thành lúc ${formatDate(detail.completed_at)}`}
+                    {Boolean(detail.completed_at) && Boolean(detail.stock_deducted_at) && " · "}
+                    {Boolean(detail.stock_deducted_at) &&
+                      `Đã trừ kho lúc ${formatDate(detail.stock_deducted_at)}`}
+                  </p>
+                )}
+                {Boolean(detail.customer_note) && (
+                  <p className="mt-1 text-sm text-emerald-100/60 italic">
+                    Khách ghi: {textOf(detail.customer_note)}
+                  </p>
+                )}
+              </div>
+              <button
+                type="button"
+                aria-label="Đóng"
+                onClick={() => setDetail(null)}
+                className="flex size-11 shrink-0 items-center justify-center rounded-full border border-emerald-100/20 hover:bg-white/5"
+              >
+                <X className="size-5" aria-hidden />
+              </button>
+            </div>
+
+            <div className="mt-6 rounded-3xl border border-emerald-400/15 bg-black/25 p-5">
+              <Stepper row={detail} />
+              <div className="mt-5 flex flex-wrap gap-3">
+                {allowedTransitions(detail).map((to) => {
+                  const isCancel = to === "CANCELLED";
+                  const fromIdx = ORDER_FLOW.findIndex(
+                    (s) => s.value === flowCode(detail),
+                  );
+                  const toIdx = ORDER_FLOW.findIndex((s) => s.value === to);
+                  const isForward = toIdx > fromIdx && fromIdx >= 0;
+                  return (
+                    <button
+                      key={to}
+                      type="button"
+                      disabled={transitioning !== null}
+                      onClick={() => void transition(to)}
+                      className={
+                        isCancel
+                          ? "inline-flex h-11 items-center justify-center gap-2 rounded-full border border-red-400/50 px-5 text-sm font-semibold whitespace-nowrap text-red-200 transition hover:bg-red-400/10 disabled:opacity-50"
+                          : isForward
+                            ? primaryBtnCls
+                            : ghostBtnCls
+                      }
+                    >
+                      {transitioning === to && (
+                        <LoaderCircle className="size-4 animate-spin" aria-hidden />
+                      )}
+                      {transitionLabel(flowCode(detail), to)}
+                    </button>
+                  );
+                })}
+                {allowedTransitions(detail).length === 0 && (
+                  <p className="text-sm text-emerald-100/55">
+                    Không có bước chuyển trạng thái nào khả dụng.
+                  </p>
+                )}
+              </div>
+              <p className="mt-3 text-xs leading-relaxed text-emerald-100/50">
+                Hoàn thành đơn sẽ trừ tồn kho từ kho người giao (combo/gift box trừ
+                theo thành phần). Hủy/mở lại đơn đã trừ kho sẽ hoàn tồn theo máy chủ.
+              </p>
+            </div>
+
+            {error && (
+              <div className="mt-4">
+                <Notice kind="error">{error}</Notice>
+              </div>
+            )}
+            {msg && (
+              <div className="mt-4">
+                <Notice kind="success">{msg}</Notice>
+              </div>
+            )}
+
+            <div className="mt-6">
+              <OrderForm
+                draft={detailDraft}
+                setDraft={setDetailDraft}
+                staff={staff}
+                batches={batchCodes}
+                onUnauthorized={onUnauthorized}
+              />
+            </div>
+
+            <div className="mt-6 flex flex-wrap justify-end gap-3">
+              <button
+                type="button"
+                onClick={() => setDetail(null)}
+                className={ghostBtnCls}
+              >
+                Đóng
+              </button>
+              <button
+                type="button"
+                disabled={saving}
+                onClick={() => void saveDetail()}
+                className={primaryBtnCls}
+              >
+                {saving && <LoaderCircle className="size-4 animate-spin" aria-hidden />}
+                Lưu thay đổi
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </section>
   );
 }

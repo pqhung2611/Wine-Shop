@@ -1,9 +1,10 @@
 "use client";
 
 /**
- * Search-and-pick one product variant from admin products (server search
- * ?q=&is_bundle=false, one bounded page at a time). Used for bundle
- * components and purchase lines.
+ * Search-and-pick one product variant from admin products (server search,
+ * one bounded page at a time). Used for bundle components and purchase
+ * lines; with includeBundles (offline orders) combo/gift-box bundle
+ * variants are selectable too.
  */
 
 import { useEffect, useRef, useState } from "react";
@@ -16,12 +17,14 @@ export type VariantOption = {
   variantId: number;
   label: string;
   price: number;
+  isBundle: boolean;
 };
 
-function optionsFromProducts(products: Row[]): VariantOption[] {
+function optionsFromProducts(products: Row[], includeBundles: boolean): VariantOption[] {
   const out: VariantOption[] = [];
   for (const p of products) {
-    if (p.is_bundle === true) continue;
+    const isBundle = p.is_bundle === true;
+    if (isBundle && !includeBundles) continue;
     const variants = Array.isArray(p.variants) ? (p.variants as Row[]) : [];
     for (const v of variants) {
       const id = toNumber(v.id);
@@ -30,8 +33,9 @@ function optionsFromProducts(products: Row[]): VariantOption[] {
       const sku = pick(v, ["sku"]) ? ` · ${textOf(v.sku)}` : "";
       out.push({
         variantId: id,
-        label: `${textOf(p.name)}${volume}${sku}`,
+        label: `${textOf(p.name)}${volume}${sku}${isBundle ? " · Combo/Gift Box" : ""}`,
         price: toNumber(v.sale_price),
+        isBundle,
       });
     }
   }
@@ -44,12 +48,14 @@ export default function VariantPicker({
   onChange,
   onUnauthorized,
   placeholder = "Tìm sản phẩm / SKU để chọn biến thể…",
+  includeBundles = false,
 }: {
   value: string;
   label: string;
-  onChange: (variantId: string, label: string) => void;
+  onChange: (variantId: string, label: string, price?: number) => void;
   onUnauthorized: () => void;
   placeholder?: string;
+  includeBundles?: boolean;
 }) {
   const [query, setQuery] = useState("");
   const [options, setOptions] = useState<VariantOption[]>([]);
@@ -66,14 +72,16 @@ export default function VariantPicker({
       const params = new URLSearchParams({
         page: "1",
         page_size: "20",
-        is_bundle: "false",
         is_active: "true",
       });
+      // Bundles included: omit is_bundle so both plain and bundle
+      // products come back; otherwise keep the old plain-only search.
+      if (!includeBundles) params.set("is_bundle", "false");
       if (query.trim()) params.set("q", query.trim());
       apiFetch<unknown>(`/admin/products/?${params.toString()}`)
         .then((data) => {
           if (cancelled) return;
-          setOptions(optionsFromProducts(parsePaginated<Row>(data).rows));
+          setOptions(optionsFromProducts(parsePaginated<Row>(data).rows, includeBundles));
           setError(null);
           setLoading(false);
         })
@@ -88,7 +96,7 @@ export default function VariantPicker({
       cancelled = true;
       window.clearTimeout(t);
     };
-  }, [open, query, onUnauthorized]);
+  }, [open, query, onUnauthorized, includeBundles]);
 
   useEffect(() => {
     const onDocClick = (e: MouseEvent) => {
@@ -150,7 +158,7 @@ export default function VariantPicker({
                 key={o.variantId}
                 type="button"
                 onClick={() => {
-                  onChange(String(o.variantId), o.label);
+                  onChange(String(o.variantId), o.label, o.price);
                   setOpen(false);
                   setQuery("");
                 }}

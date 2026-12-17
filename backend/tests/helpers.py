@@ -34,8 +34,8 @@ def order_payload(variant_id, **overrides):
 
 
 def add_stock(variant, quantity="100", warehouse_code="WH-HUNG-LE"):
-    """Give a variant sellable stock (public orders now deduct stock
-    and reject when insufficient)."""
+    """Give a variant stock in a warehouse (deducted when an order
+    completes, from the delivery staff member's warehouse)."""
     from apps.warehouse.models import Warehouse, WarehouseInventory
 
     warehouse = Warehouse.objects.get(warehouse_code=warehouse_code)

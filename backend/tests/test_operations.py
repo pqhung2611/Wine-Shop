@@ -1,4 +1,4 @@
-"""Excel operations: per-person warehouses/transfers, order flags,
+"""Excel operations: per-person warehouses/transfers, order workflow,
 loyalty points, purchase batch/discount, Money Bag and reports."""
 
 from decimal import Decimal
@@ -96,7 +96,7 @@ class OperationsTests(TestCase):
         }, format="json")
         self.assertEqual(response.status_code, 400)
 
-    def test_order_flags_cash_holder_and_points(self):
+    def test_order_workflow_cash_holder_and_points(self):
         add_stock(self.variant, "10")
         anon = APIClient()
         created = anon.post("/api/orders/", order_payload(self.variant.id),
@@ -106,9 +106,11 @@ class OperationsTests(TestCase):
         # 2 x 400,000 = 800,000 -> 80 points at 10,000 VND/point.
         self.assertEqual(data["points_earned"], 80)
         self.assertEqual(data["customer_loyalty_points"], 80)
-        self.assertEqual(data["flags"], {"chot_don": False, "da_giao": False,
-                                         "da_chuyen_quy": False})
+        # Excel flags are gone from the serializer.
+        self.assertNotIn("flags", data)
+        self.assertNotIn("is_confirmed", data)
         order_id = data["id"]
+        # Legacy flag inputs are accepted but ignored.
         patched = self.client.patch(f"/api/admin/orders/{order_id}/", {
             "chot_don": True, "da_giao": True, "da_chuyen_quy": True,
             "cash_holder_id": self.staff_hung.id,
@@ -118,16 +120,21 @@ class OperationsTests(TestCase):
         }, format="json")
         self.assertEqual(patched.status_code, 200, patched.data)
         data = patched.data["data"]
-        self.assertEqual(data["status_code"], "DELIVERED")
-        self.assertEqual(data["flags"], {"chot_don": True, "da_giao": True,
-                                         "da_chuyen_quy": True})
+        self.assertEqual(data["status_code"], "NEW")
         self.assertEqual(data["cash_holder_id"], self.staff_hung.id)
         self.assertEqual(Decimal(data["order_total"]), Decimal("830000"))
-        self.assertIsNotNone(data["cash_remitted_at"])
-        # Cancelling reverses loyalty points.
+        for code in ("CONFIRMED", "PREPARING", "SHIPPING", "COMPLETED"):
+            patched = self.client.patch(
+                f"/api/admin/orders/{order_id}/",
+                {"status_code": code}, format="json")
+            self.assertEqual(patched.status_code, 200, patched.data)
+        self.assertEqual(patched.data["data"]["status_code"], "COMPLETED")
+        self.assertEqual(self._stock(self.wh_hung), Decimal("8"))
+        # Cancelling restocks and reverses loyalty points.
         self.client.patch(f"/api/admin/orders/{order_id}/",
                           {"status_code": "CANCELLED"}, format="json")
         self.assertEqual(Customer.objects.get().loyalty_points, 0)
+        self.assertEqual(self._stock(self.wh_hung), Decimal("10"))
 
     def test_redeem_points_for_product(self):
         add_stock(self.variant, "10")
@@ -184,10 +191,14 @@ class OperationsTests(TestCase):
                             format="json")
         order_id = created.data["data"]["id"]
         self.client.patch(f"/api/admin/orders/{order_id}/", {
-            "da_giao": True, "sale_staff_id": self.staff_hung.id,
+            "sale_staff_id": self.staff_hung.id,
             "delivery_staff_id": self.staff_hung.id,
             "cash_holder_id": self.staff_hung.id,
         }, format="json")
+        for code in ("CONFIRMED", "PREPARING", "SHIPPING", "COMPLETED"):
+            r = self.client.patch(f"/api/admin/orders/{order_id}/",
+                                  {"status_code": code}, format="json")
+            self.assertEqual(r.status_code, 200, r.data)
         # Money Bag: capital in, withdrawal out, fund transfer to bag.
         for payload in (
                 {"transaction_type": "CAPITAL", "amount": "10000000"},
@@ -219,7 +230,7 @@ class OperationsTests(TestCase):
             f"?warehouse_id={self.wh_hung.id}")
         totals = inventory.data["data"]["totals"]
         # 10 purchased - 2 sold = 8 left at sale price 400,000
-        # (cost unknown = 0); the public order deducted stock.
+        # (cost unknown = 0); completing the order deducted stock.
         self.assertEqual(Decimal(totals["expected_revenue"]),
                          Decimal("3200000"))
 
