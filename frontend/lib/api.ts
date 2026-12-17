@@ -27,10 +27,28 @@ export type Product = {
   short_description?: string;
   description?: string;
   brand?: { name?: string } | string | null;
-  category?: { name?: string } | string | null;
+  category?: { name?: string; slug?: string; code?: string } | string | null;
+  category_slug?: string;
+  category_code?: string;
+  category_name?: string;
   variants?: ProductVariant[];
   images?: ProductImage[];
+  image_url?: string | null;
+  is_bundle?: boolean;
+  is_active?: boolean;
+  is_featured?: boolean;
+  price?: number | string | null;
+  components?: ProductComponent[];
   isSample?: boolean;
+};
+
+export type ProductComponent = {
+  variant_id?: number;
+  component_variant_id?: number;
+  product_name?: string | null;
+  sku?: string | null;
+  volume_ml?: number | null;
+  quantity?: number | string;
 };
 
 export type CartItem = {
@@ -150,6 +168,59 @@ export function asList<T>(data: unknown): T[] {
   return [];
 }
 
+export type PaginatedResult<T> = {
+  rows: T[];
+  count: number;
+  page: number;
+  pageSize: number;
+  totalPages: number;
+  hasNext: boolean;
+  hasPrevious: boolean;
+};
+
+/**
+ * Parse a server-paginated list response in any of the backend shapes:
+ * envelope {success,message,data:[...],pagination:{...},count,page,
+ * page_size,results:[...]}, bare {results,count}, or a plain array.
+ */
+export function parsePaginated<T>(data: unknown): PaginatedResult<T> {
+  const rows = asList<T>(data);
+  const obj =
+    data && typeof data === "object" && !Array.isArray(data)
+      ? (data as Record<string, unknown>)
+      : {};
+  const pagination =
+    obj.pagination && typeof obj.pagination === "object"
+      ? (obj.pagination as Record<string, unknown>)
+      : {};
+  const num = (...values: unknown[]): number | null => {
+    for (const v of values) {
+      const n = Number(v);
+      if (v !== undefined && v !== null && v !== "" && Number.isFinite(n)) return n;
+    }
+    return null;
+  };
+  const count = num(obj.count, pagination.count, pagination.total_records) ?? rows.length;
+  const page = num(obj.page, pagination.page) ?? 1;
+  const pageSize = num(obj.page_size, pagination.page_size) ?? (rows.length || 20);
+  const totalPages =
+    num(pagination.total_pages) ??
+    (pageSize > 0 ? Math.max(1, Math.ceil(count / pageSize)) : 1);
+  return {
+    rows,
+    count,
+    page,
+    pageSize,
+    totalPages,
+    hasNext:
+      typeof pagination.has_next === "boolean" ? pagination.has_next : page < totalPages,
+    hasPrevious:
+      typeof pagination.has_previous === "boolean"
+        ? pagination.has_previous
+        : page > 1,
+  };
+}
+
 /**
  * Turn a backend media path into a loadable URL. Absolute URLs pass through;
  * relative backend paths ("/media/...", "media/...") get the API origin
@@ -194,99 +265,6 @@ export function formatDate(value: unknown): string {
     : d.toLocaleString("vi-VN", { dateStyle: "short", timeStyle: "short" });
 }
 
-/**
- * Fallback catalogue mirroring the shop's real printed menu (prices in VND),
- * shown only when the API is unreachable / empty. Items are flagged isSample
- * because their variant IDs are local placeholders — ordering stays blocked
- * until the backend catalogue loads, even though prices are the real menu.
- */
-let sampleSeq = 0;
-function sample(
-  name: string,
-  category: string,
-  priceK: number,
-  opts: { volume_ml?: number; description?: string; brand?: string } = {},
-): Product {
-  sampleSeq += 1;
-  const id = -sampleSeq;
-  return {
-    id,
-    name,
-    slug: `menu-${sampleSeq}`,
-    short_description: opts.description,
-    brand: { name: opts.brand ?? "HoLe The Spirits" },
-    category: { name: category },
-    isSample: true,
-    variants: [
-      {
-        id: id * 100 - 1,
-        sku: `MENU-${sampleSeq}`,
-        volume_ml: opts.volume_ml ?? null,
-        sale_price: priceK * 1000,
-        is_active: true,
-      },
-    ],
-    images: [],
-  };
-}
-
-export const SAMPLE_PRODUCTS: Product[] = [
-  {
-    id: -1000,
-    name: "Jagermeister",
-    slug: "jagermeister",
-    short_description:
-      "56 loại thảo mộc, uống lạnh sâu -18°C.",
-    brand: { name: "Jagermeister" },
-    category: { name: "Jagermeister" },
-    isSample: true,
-    variants: [
-      { id: -1001, sku: "JAGER-20", volume_ml: 20, sale_price: 55000, is_active: true },
-      { id: -1002, sku: "JAGER-200-LTD", volume_ml: 200, sale_price: 290000, is_active: true },
-      { id: -1003, sku: "JAGER-700", volume_ml: 700, sale_price: 400000, is_active: true },
-      { id: -1004, sku: "JAGER-1000", volume_ml: 1000, sale_price: 500000, is_active: true },
-    ],
-    images: [],
-  },
-  // Combo
-  sample("Combo 1", "Combo", 420, { description: "1 Jagermeister 700ml + 1 ly rock.", brand: "Jagermeister" }),
-  sample("Combo 2", "Combo", 520, { description: "1 Jagermeister 1000ml + 1 ly rock.", brand: "Jagermeister" }),
-  sample("Combo 3", "Combo", 465, { description: "1 Jagermeister 700ml + 1 vòi đầu hươu.", brand: "Jagermeister" }),
-  sample("Combo 4", "Combo", 565, { description: "1 Jagermeister 1000ml + 1 vòi đầu hươu.", brand: "Jagermeister" }),
-  sample("Combo 5", "Combo", 485, { description: "1 Jagermeister 700ml + 1 vòi đầu hươu + 1 ly rock.", brand: "Jagermeister" }),
-  sample("Combo 6", "Combo", 585, { description: "1 Jagermeister 1000ml + 1 vòi đầu hươu + 1 ly rock.", brand: "Jagermeister" }),
-  // Gift Box
-  sample("Gift Box 1", "Gift Box", 730, { description: "1 chai 700ml + 1 chai 20ml + 1 vòi rót đầu hươu + 1 ly shot Jagermeister trắng.", brand: "Jagermeister" }),
-  sample("Gift Box 2", "Gift Box", 620, { description: "1 chai 700ml + 1 vòi rót đầu hươu + 1 ly rock vân kim cương đế xoay.", brand: "Jagermeister" }),
-  sample("Gift Box 3", "Gift Box", 680, { description: "1 chai 700ml + 1 vòi rót đầu hươu + 1 ly shot Jagermeister trắng.", brand: "Jagermeister" }),
-  sample("Gift Box 4", "Gift Box", 605, { description: "1 chai 700ml + 1 chai 20ml + 1 ly rock vân kim cương đế xoay.", brand: "Jagermeister" }),
-  sample("Gift Box 5", "Gift Box", 665, { description: "1 chai 700ml + 1 chai 20ml + 1 ly shot Jagermeister trắng.", brand: "Jagermeister" }),
-  sample("Gift Box 6", "Gift Box", 830, { description: "1 chai 1000ml + 1 chai 20ml + 1 vòi rót đầu hươu + 1 ly shot Jagermeister trắng.", brand: "Jagermeister" }),
-  sample("Gift Box 7", "Gift Box", 720, { description: "1 chai 1000ml + 1 vòi rót đầu hươu + 1 ly rock vân kim cương đế xoay.", brand: "Jagermeister" }),
-  sample("Gift Box 8", "Gift Box", 780, { description: "1 chai 1000ml + 1 vòi rót đầu hươu + 1 ly shot Jagermeister trắng.", brand: "Jagermeister" }),
-  sample("Gift Box 9", "Gift Box", 705, { description: "1 chai 1000ml + 1 chai 20ml + 1 ly rock vân kim cương đế xoay.", brand: "Jagermeister" }),
-  sample("Gift Box 10", "Gift Box", 765, { description: "1 chai 1000ml + 1 chai 20ml + 1 ly shot Jagermeister trắng.", brand: "Jagermeister" }),
-  // Special
-  sample("Yego Hunter", "Special", 680, { volume_ml: 700, brand: "Jagermeister" }),
-  sample("Jagermeister CoolPack", "Special", 900, { volume_ml: 350, brand: "Jagermeister" }),
-  sample("Jagermeister Scharf", "Special", 1100, { volume_ml: 700, brand: "Jagermeister" }),
-  sample("Jagermeister Coldbrew", "Special", 1200, { volume_ml: 700, brand: "Jagermeister" }),
-  sample("Jagermeister Spice", "Special", 1300, { volume_ml: 700, brand: "Jagermeister" }),
-  sample("Jagermeister Manifest", "Special", 2300, { volume_ml: 1000, brand: "Jagermeister" }),
-  // Mix
-  sample("Starter Pack", "Mix", 69, { description: "Jagermeister 20ml + Red Bull.", brand: "Jagermeister" }),
-  sample("Red Bull", "Mix", 15),
-  sample("Rượu Baileys", "Mix", 550, { brand: "Baileys" }),
-  sample("Rượu Malibu", "Mix", 450, { brand: "Malibu" }),
-  sample("Gin Gordon", "Mix", 400, { brand: "Gordon's" }),
-  sample("Gin Bombay", "Mix", 450, { brand: "Bombay" }),
-  sample("Jack Daniel No7", "Mix", 600, { brand: "Jack Daniel's" }),
-  // Accessories
-  sample("Ly shot Jagermeister (trắng)", "Accessories", 100, { brand: "Jagermeister" }),
-  sample("Ly rock vân kim cương đế xoay", "Accessories", 40),
-  sample("Vòi rót đầu hươu (vàng, bạc, đen)", "Accessories", 70),
-];
-
 /** The shop's hero product: the plain Jagermeister bottle (not combo/gift/
  * special editions that merely carry the brand), else the first product. */
 export function findMainProduct(products: Product[]): Product | null {
@@ -313,10 +291,24 @@ export function findMainProduct(products: Product[]): Product | null {
   );
 }
 
+/** Category label across shapes: nested object, flat *_name/_slug/_code. */
+export function categoryText(product: Product): string {
+  const cat = product.category;
+  const nested =
+    cat && typeof cat === "object"
+      ? [cat.name, cat.slug, cat.code].filter(Boolean).join(" ")
+      : (cat ?? "");
+  return [nested, product.category_name, product.category_slug, product.category_code]
+    .filter(Boolean)
+    .join(" ");
+}
+
 export function isComboProduct(product: Product): boolean {
-  return (
-    /combo/i.test(nameOf(product.category)) || /^combo\b/i.test(product.name.trim())
-  );
+  return /combo/i.test(categoryText(product)) || /^combo\b/i.test(product.name.trim());
+}
+
+export function isGiftBoxProduct(product: Product): boolean {
+  return /gift[-_ ]?box/i.test(categoryText(product)) || /^gift box/i.test(product.name.trim());
 }
 
 export function activeVariants(product: Product | null): ProductVariant[] {

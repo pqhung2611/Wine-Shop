@@ -11,6 +11,11 @@ export default function Hero({ mainProduct }: { mainProduct: Product | null }) {
   const variants = activeVariants(mainProduct);
   const heroVariant = variants.find((v) => v.volume_ml === 1000) ?? variants[variants.length - 1];
   const fromPrice = heroVariant ? toNumber(heroVariant.sale_price) : null;
+  const volumeText = variants
+    .map((v) => v.volume_ml)
+    .filter((v): v is number => Boolean(v))
+    .map((v) => `${v}ml`)
+    .join(" · ");
   return (
     <section id="trang-chu" className="relative overflow-hidden bg-black">
       <div aria-hidden className="absolute inset-0 bg-[radial-gradient(circle_at_78%_22%,rgba(249,115,22,0.3),transparent_30%),radial-gradient(ellipse_at_18%_92%,rgba(34,197,94,0.28),transparent_52%),linear-gradient(135deg,#020a05,#062b18_52%,#000)]" />
@@ -31,7 +36,7 @@ export default function Hero({ mainProduct }: { mainProduct: Product | null }) {
             <strong className="font-semibold text-white">56 loại thảo mộc.</strong> Di sản hương vị từ nước Đức, đậm đà và cân bằng qua từng tầng hương — ngon nhất khi uống lạnh sâu ở <strong className="font-semibold text-white">-18°C</strong>.
           </p>
           <div className="fade-up mt-8 flex flex-wrap gap-x-8 gap-y-3 text-sm text-emerald-50/70" style={{ animationDelay: "0.24s" }}>
-            {["56 thảo mộc", "35% ABV", "20ml · 200ml · 700ml · 1000ml"].map((b) => (
+            {["56 thảo mộc", "35% ABV", ...(volumeText ? [volumeText] : [])].map((b) => (
               <span key={b} className="flex items-center gap-2"><span className="size-1 rounded-full bg-orange-500" aria-hidden />{b}</span>
             ))}
           </div>
@@ -40,7 +45,7 @@ export default function Hero({ mainProduct }: { mainProduct: Product | null }) {
               <a href="#best-seller" className="btn-primary">Đặt ngay <ArrowRight className="size-5 shrink-0" aria-hidden /></a>
               {fromPrice !== null && (
                 <p className="flex min-h-14 flex-col items-center justify-center rounded-full border border-white/12 bg-white/[0.04] px-6 py-2 text-center leading-tight">
-                  <span className="block text-[10px] font-medium tracking-[0.25em] text-emerald-50/55 uppercase">Chai 1000ml · Bán chạy nhất</span>
+                  <span className="block text-[10px] font-medium tracking-[0.25em] text-emerald-50/55 uppercase">Chai {heroVariant?.volume_ml ?? 1000}ml{heroVariant?.volume_ml === 1000 ? " · Bán chạy nhất" : ""}</span>
                   <span className="text-2xl font-light tracking-wide text-white">{formatVND(fromPrice)}</span>
                 </p>
               )}

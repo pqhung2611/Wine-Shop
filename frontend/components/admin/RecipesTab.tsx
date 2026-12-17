@@ -257,7 +257,7 @@ export default function RecipesTab({ onUnauthorized }: { onUnauthorized: () => v
   };
 
   return (
-    <section className="mt-7">
+    <section>
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h2 className="flex items-center gap-2.5 text-2xl font-black tracking-tight text-white uppercase italic">

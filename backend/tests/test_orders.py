@@ -9,7 +9,9 @@ from apps.inventory.models import InventoryTransactionItem
 from apps.orders.models import Order
 from apps.purchase.models import Supplier
 from apps.warehouse.models import Warehouse, WarehouseInventory
-from tests.helpers import make_staff_user, order_payload, seed_and_price
+from tests.helpers import (
+    add_stock, make_staff_user, order_payload, seed_and_price,
+)
 
 
 @override_settings(
@@ -20,6 +22,7 @@ class PublicOrderTests(TestCase):
     @classmethod
     def setUpTestData(cls):
         cls.variant = seed_and_price("500000")
+        add_stock(cls.variant, "100")
 
     def setUp(self):
         self.client = APIClient()
@@ -136,6 +139,7 @@ class AdminOperationsTests(TestCase):
         self.assertEqual(out.quantity, Decimal("3"))
 
     def test_admin_order_status_and_note_update(self):
+        add_stock(self.variant, "10")
         anon = APIClient()
         created = anon.post("/api/orders/", order_payload(self.variant.id),
                             format="json")
@@ -150,6 +154,7 @@ class AdminOperationsTests(TestCase):
         self.assertEqual(len(listing.data["data"]), 1)
 
     def test_sales_report_day_and_month(self):
+        add_stock(self.variant, "10")
         anon = APIClient()
         anon.post("/api/orders/", order_payload(self.variant.id),
                   format="json")

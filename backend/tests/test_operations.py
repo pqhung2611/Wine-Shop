@@ -12,7 +12,9 @@ from apps.inventory.models import InventoryTransactionItem
 from apps.purchase.models import Supplier
 from apps.staff.models import Staff
 from apps.warehouse.models import Warehouse, WarehouseInventory
-from tests.helpers import make_staff_user, order_payload, seed_and_price
+from tests.helpers import (
+    add_stock, make_staff_user, order_payload, seed_and_price,
+)
 
 
 class OperationsTests(TestCase):
@@ -95,6 +97,7 @@ class OperationsTests(TestCase):
         self.assertEqual(response.status_code, 400)
 
     def test_order_flags_cash_holder_and_points(self):
+        add_stock(self.variant, "10")
         anon = APIClient()
         created = anon.post("/api/orders/", order_payload(self.variant.id),
                             format="json")
@@ -127,6 +130,7 @@ class OperationsTests(TestCase):
         self.assertEqual(Customer.objects.get().loyalty_points, 0)
 
     def test_redeem_points_for_product(self):
+        add_stock(self.variant, "10")
         anon = APIClient()
         anon.post("/api/orders/", order_payload(self.variant.id),
                   format="json")
@@ -214,9 +218,10 @@ class OperationsTests(TestCase):
             f"/api/admin/reports/inventory-value/"
             f"?warehouse_id={self.wh_hung.id}")
         totals = inventory.data["data"]["totals"]
-        # 10 purchased JAGER-700 at sale price 400,000 (cost unknown = 0).
+        # 10 purchased - 2 sold = 8 left at sale price 400,000
+        # (cost unknown = 0); the public order deducted stock.
         self.assertEqual(Decimal(totals["expected_revenue"]),
-                         Decimal("4000000"))
+                         Decimal("3200000"))
 
         staff_money = self.client.get("/api/admin/reports/staff-money/")
         hung = next(r for r in staff_money.data["data"]["staff"]

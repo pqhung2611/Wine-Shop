@@ -99,6 +99,11 @@ class Product(SoftDeleteModel):
     is_featured = models.BooleanField(default=False)
     is_active = models.BooleanField(default=True, db_index=True)
     sort_order = models.IntegerField(default=0)
+    # Bundle (combo / gift box / starter pack): sold as one product but
+    # has no stock of its own — inventory is deducted from its
+    # ComboItem components (see api.services.expand_requirements).
+    # Bundle variants must keep is_track_inventory=False.
+    is_bundle = models.BooleanField(default=False, db_index=True)
 
     class Meta:
         db_table = "products"

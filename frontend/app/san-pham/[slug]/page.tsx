@@ -2,7 +2,7 @@
 
 import { use, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
-import { ArrowLeft, Check, Minus, Plus, ShieldCheck, ShoppingBag, Truck } from "lucide-react";
+import { ArrowLeft, Check, CircleAlert, Minus, Plus, RefreshCw, ShieldCheck, ShoppingBag, Truck } from "lucide-react";
 import Header from "@/components/layout/Header";
 import Footer from "@/components/layout/Footer";
 import ProductVisual from "@/components/common/ProductVisual";
@@ -10,10 +10,13 @@ import ProductCard from "@/components/shop/ProductCard";
 import {
   activeVariants,
   apiFetch,
+  ApiError,
   asList,
+  categoryText,
   formatVND,
   nameOf,
-  SAMPLE_PRODUCTS,
+  toNumber,
+  unwrapEnvelope,
   type CartItem,
   type Product,
   type ProductVariant,
@@ -26,6 +29,9 @@ export default function ProductDetailPage({ params }: { params: Promise<{ slug: 
   const [product, setProduct] = useState<Product | null>(null);
   const [related, setRelated] = useState<Product[]>([]);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [notFound, setNotFound] = useState(false);
+  const [reloadNonce, setReloadNonce] = useState(0);
   const [variantId, setVariantId] = useState<number | null>(null);
   const [quantity, setQuantity] = useState(1);
   const [added, setAdded] = useState(false);
@@ -34,27 +40,61 @@ export default function ProductDetailPage({ params }: { params: Promise<{ slug: 
     let cancelled = false;
     (async () => {
       try {
-        const data = await apiFetch<Product>(`/products/${encodeURIComponent(slug)}/`);
-        if (!cancelled && data?.id) {
-          setProduct(data);
-          const list = asList<Product>(await apiFetch("/products/?page_size=100"));
-          if (!cancelled)
-            setRelated(list.filter((p) => p.id !== data.id && nameOf(p.category) === nameOf(data.category)).slice(0, 4));
-          return;
+        // Backend envelope {success, message, data}: must unwrap, otherwise
+        // data.id is undefined and the page would silently fall back.
+        const data = unwrapEnvelope<Product>(
+          await apiFetch<unknown>(`/products/${encodeURIComponent(slug)}/`),
+        );
+        if (!data?.id) throw new Error("Máy chủ trả về dữ liệu sản phẩm không hợp lệ.");
+        if (cancelled) return;
+        setProduct(data);
+        setError(null);
+        setNotFound(false);
+        try {
+          const list = asList<Product>(
+            unwrapEnvelope(await apiFetch<unknown>("/products/?page_size=100")),
+          );
+          if (!cancelled) {
+            const cat = categoryText(data);
+            setRelated(
+              list
+                .filter((p) => p.id !== data.id && categoryText(p) === cat)
+                .slice(0, 4),
+            );
+          }
+        } catch {
+          if (!cancelled) setRelated([]);
         }
-        throw new Error("not found");
-      } catch {
-        if (!cancelled) {
-          const sample = SAMPLE_PRODUCTS.find((p) => p.slug === slug) ?? null;
-          setProduct(sample);
-          setRelated(SAMPLE_PRODUCTS.filter((p) => sample && p.id !== sample.id && nameOf(p.category) === nameOf(sample.category)).slice(0, 4));
+      } catch (err) {
+        if (cancelled) return;
+        setProduct(null);
+        setRelated([]);
+        if (err instanceof ApiError && err.status === 404) {
+          setNotFound(true);
+          setError(null);
+        } else {
+          // No silent sample fallback: show the real error + retry so a
+          // stale menu price is never presented as the live price.
+          setNotFound(false);
+          setError(
+            err instanceof Error
+              ? err.message
+              : "Không tải được sản phẩm từ máy chủ.",
+          );
         }
       } finally {
         if (!cancelled) setLoading(false);
       }
     })();
     return () => { cancelled = true; };
-  }, [slug]);
+  }, [slug, reloadNonce]);
+
+  const retry = () => {
+    setLoading(true);
+    setError(null);
+    setNotFound(false);
+    setReloadNonce((n) => n + 1);
+  };
 
   const variants = useMemo(() => activeVariants(product), [product]);
   const variant = variants.find((v) => v.id === variantId) ?? variants[0];
@@ -82,9 +122,25 @@ export default function ProductDetailPage({ params }: { params: Promise<{ slug: 
 
         {loading ? (
           <p className="py-24 text-center text-emerald-50/60">Đang tải sản phẩm…</p>
-        ) : !product ? (
+        ) : error ? (
+          <div className="mx-auto max-w-xl py-24 text-center" role="alert">
+            <CircleAlert className="mx-auto size-10 text-orange-400" aria-hidden />
+            <h1 className="mt-5 text-3xl font-extrabold uppercase">Không tải được sản phẩm</h1>
+            <p className="mt-4 leading-relaxed text-emerald-50/70">
+              {error} Giá và dung tích tạm ẩn để tránh hiển thị sai — bạn thử lại
+              hoặc liên hệ shop để được báo giá trực tiếp.
+            </p>
+            <div className="mt-8 flex flex-wrap justify-center gap-3">
+              <button type="button" onClick={retry} className="btn-primary">
+                <RefreshCw className="size-5" aria-hidden /> Thử lại
+              </button>
+              <Link href="/" className="btn-secondary">Về trang chủ</Link>
+            </div>
+          </div>
+        ) : !product || notFound ? (
           <div className="py-24 text-center">
             <h1 className="text-3xl font-extrabold uppercase">Không tìm thấy sản phẩm</h1>
+            <p className="mt-4 text-emerald-50/70">Sản phẩm có thể đã ngừng bán hoặc đường dẫn chưa đúng.</p>
             <Link href="/" className="btn-primary mt-8 inline-flex">Về trang chủ</Link>
           </div>
         ) : (
@@ -105,6 +161,23 @@ export default function ProductDetailPage({ params }: { params: Promise<{ slug: 
                 <p className="mt-5 text-base leading-relaxed font-light text-emerald-50/75">
                   {product.description || product.short_description || "Jagermeister 56 loại thảo mộc từ Đức, ngon nhất khi uống lạnh sâu -18°C. HoLe The Spirits giao hỏa tốc, xác nhận đơn trước khi giao."}
                 </p>
+
+                {(product.components?.length ?? 0) > 0 && (
+                  <div className="mt-6 rounded-2xl border border-white/10 bg-white/[0.03] p-5">
+                    <p className="text-sm font-semibold tracking-wide text-emerald-50/70 uppercase">Thành phần gồm</p>
+                    <ul className="mt-3 space-y-1.5 text-sm text-emerald-50/80">
+                      {product.components!.map((c, i) => (
+                        <li key={`${c.variant_id ?? c.component_variant_id ?? i}`} className="flex justify-between gap-4">
+                          <span>
+                            {c.product_name ?? c.sku ?? "Sản phẩm"}
+                            {c.volume_ml ? ` ${c.volume_ml}ml` : ""}
+                          </span>
+                          <span className="font-bold text-orange-300">× {toNumber(c.quantity ?? 1).toLocaleString("vi-VN")}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
 
                 {variants.length > 0 && (
                   <div className="mt-8">

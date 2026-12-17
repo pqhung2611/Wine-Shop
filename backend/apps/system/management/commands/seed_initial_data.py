@@ -5,7 +5,10 @@ Safe to re-run:
 - Menu products/variants are get_or_create by code/SKU; a variant whose
   price is still the old 0 VND placeholder (or empty) is updated to the
   real menu price, while a price edited later in admin is preserved.
-- Combo/Gift Box/Starter Pack components are linked via combo_items.
+- Combo/Gift Box/Starter Pack are bundles (Product.is_bundle=True,
+  variant is_track_inventory=False, no warehouse stock rows);
+  their components are linked via combo_items and orders deduct
+  component stock.
 - No user/staff account or password is seeded; use ``createsuperuser``.
 Product images are empty placeholders until real image URLs are set.
 """
@@ -501,6 +504,7 @@ class Command(BaseCommand):
                     "alcohol_percentage": item["alcohol"],
                     "status": active, "is_featured": item["featured"],
                     "is_active": True, "sort_order": menu_index,
+                    "is_bundle": bool(item["components"]),
                 })
             if not created:
                 # Repair the old placeholder sample row (and structural
@@ -523,6 +527,8 @@ class Command(BaseCommand):
                 if product.deleted_at is not None:
                     updates["deleted_at"] = None
                     updates["deleted_by"] = None
+                if bool(item["components"]) and not product.is_bundle:
+                    updates["is_bundle"] = True
                 if updates:
                     Product.objects.filter(pk=product.pk).update(**updates)
                     product.refresh_from_db()
@@ -535,7 +541,9 @@ class Command(BaseCommand):
                         "product": product, "volume_ml": volume,
                         "unit": units[unit_code], "cost_price": None,
                         "sale_price": Decimal(price), "compare_price": None,
-                        "stock_alert": 5, "is_default": is_default,
+                        "stock_alert": 0 if item["components"] else 5,
+                        "is_default": is_default,
+                        "is_track_inventory": not item["components"],
                         "status": active, "sort_order": sort_order,
                         "is_active": True,
                     })
@@ -562,6 +570,8 @@ class Command(BaseCommand):
                     if variant.deleted_at is not None:
                         updates["deleted_at"] = None
                         updates["deleted_by"] = None
+                    if item["components"] and variant.is_track_inventory:
+                        updates["is_track_inventory"] = False
                     if updates:
                         ProductVariant.objects.filter(pk=variant.pk).update(
                             **updates)
@@ -575,10 +585,15 @@ class Command(BaseCommand):
                 if image.alt_text and "mẫu" in image.alt_text:
                     ProductImage.objects.filter(pk=image.pk).update(
                         title=item["name"], alt_text=item["name"])
-                for warehouse in warehouses:
-                    WarehouseInventory.objects.get_or_create(
-                        warehouse=warehouse, product_variant=variant,
-                        defaults={"quantity": Decimal("0")})
+                if item["components"]:
+                    # Bundles hold no stock: drop legacy zero rows.
+                    WarehouseInventory.objects.filter(
+                        product_variant=variant, quantity=0).delete()
+                else:
+                    for warehouse in warehouses:
+                        WarehouseInventory.objects.get_or_create(
+                            warehouse=warehouse, product_variant=variant,
+                            defaults={"quantity": Decimal("0")})
             if item["components"]:
                 combo_variant = variants_by_sku[item["variants"][0][0]]
                 combo_links.append((combo_variant, item["components"]))
@@ -612,6 +627,20 @@ class Command(BaseCommand):
                     category=old, deleted_at__isnull=True,
                     status__code="ACTIVE").exists():
                 Category.objects.filter(pk=old.pk).update(is_active=False)
+
+        # Any product sitting in Combo/Gift Box (incl. admin-created)
+        # is a bundle with untracked variants.
+        from django.db.models import Q as _Q
+        bundle_products = Product.objects.filter(
+            _Q(category__code__in=["COMBO", "GIFT_BOX"])
+            | _Q(code="STARTER-PACK"))
+        bundle_products.filter(is_bundle=False).update(is_bundle=True)
+        ProductVariant.objects.filter(
+            product__in=bundle_products,
+            is_track_inventory=True).update(is_track_inventory=False)
+        WarehouseInventory.objects.filter(
+            product_variant__product__in=bundle_products,
+            quantity=0).delete()
 
         jagermeister = Product.objects.filter(code="JAGERMEISTER").first()
         for index, (slug, name, description, ingredients,

@@ -6,10 +6,14 @@ class ApiResponse:
     """Uniform envelope: {success, message, data[, pagination|errors]}."""
 
     @staticmethod
-    def success(data=None, message="OK", status_code=status.HTTP_200_OK, pagination=None):
+    def success(data=None, message="OK", status_code=status.HTTP_200_OK,
+                pagination=None, **extra):
         body = {"success": True, "message": message, "data": data}
         if pagination is not None:
             body["pagination"] = pagination
+        # Flat list contract ({count, page, page_size, results}) rides
+        # alongside the legacy envelope; see StandardPagination.
+        body.update(extra)
         return Response(body, status=status_code)
 
     @staticmethod

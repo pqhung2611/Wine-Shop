@@ -2,7 +2,7 @@ from django.urls import path
 from drf_spectacular.views import SpectacularAPIView, SpectacularSwaggerView
 from rest_framework.permissions import IsAdminUser
 
-from api import admin_crud, views
+from api import admin_crud, bundles, views
 
 urlpatterns = [
     path("health/", views.HealthView.as_view(), name="health"),
@@ -46,6 +46,17 @@ urlpatterns = [
     path("admin/recipes/<int:pk>/",
          admin_crud.AdminRecipeDetailView.as_view(),
          name="admin-recipe-detail"),
+    path("admin/bundles/", bundles.AdminBundleListCreateView.as_view(),
+         name="admin-bundle-list-create"),
+    path("admin/bundles/<int:pk>/", bundles.AdminBundleDetailView.as_view(),
+         name="admin-bundle-detail"),
+    path("admin/bundles/<int:pk>/images/",
+         bundles.AdminBundleImageUploadView.as_view(),
+         name="admin-bundle-image-upload"),
+    path("admin/overview/", views.AdminOverviewView.as_view(),
+         name="admin-overview"),
+    path("admin/dashboard/", views.AdminOverviewView.as_view(),
+         name="admin-dashboard"),
     path("admin/orders/", views.AdminOrderListView.as_view(),
          name="admin-order-list"),
     path("admin/orders/<int:pk>/", views.AdminOrderDetailView.as_view(),

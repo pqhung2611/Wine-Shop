@@ -82,49 +82,213 @@ class ProductImageSerializer(serializers.ModelSerializer):
         return _file_url(self, obj)
 
 
+def _live_combo_items(variant):
+    """Non-deleted ComboItems of a variant (uses prefetch cache if any)."""
+    try:
+        items = list(variant.combo_items.all())
+    except Exception:
+        return []
+    items = [i for i in items if i.deleted_at is None]
+    items.sort(key=lambda i: (i.display_order or 0, i.id))
+    return items
+
+
+def _variant_stock_total(variant):
+    """Total quantity across warehouses (prefetch cache when available)."""
+    rows = list(variant.inventory_rows.all())
+    return sum((row.quantity or Decimal("0")) for row in rows)
+
+
+def serialize_component(item):
+    component = item.component_variant
+    product = component.product if component else None
+    return {
+        "id": item.id,
+        "combo_item_id": item.id,
+        "combo_variant_id": item.combo_variant_id,
+        "variant_id": item.component_variant_id,
+        "component_variant_id": item.component_variant_id,
+        "product_id": product.id if product else None,
+        "product_name": product.name if product else None,
+        "product_slug": product.slug if product else None,
+        "sku": component.sku if component else None,
+        "volume_ml": component.volume_ml if component else None,
+        "quantity": str(item.quantity),
+        "is_required": item.is_required,
+        "display_order": item.display_order,
+        "note": item.note,
+        "sale_price": (str(component.sale_price)
+                       if component and component.sale_price is not None
+                       else None),
+        "available_quantity": (str(_variant_stock_total(component))
+                               if component else None),
+    }
+
+
+def variant_available_quantity(variant):
+    """Sellable quantity: own stock, or for a bundle the scarcest
+    component (floor(total / per-bundle quantity)). None when the
+    variant does not track inventory and is not a bundle."""
+    items = _live_combo_items(variant)
+    is_bundle = bool(getattr(variant.product, "is_bundle", False)) or bool(items)
+    if is_bundle:
+        if not items:
+            return Decimal("0")
+        available = None
+        for item in items:
+            component = item.component_variant
+            if component is not None and not component.is_track_inventory \
+                    and not _live_combo_items(component):
+                continue
+            per_bundle = Decimal(item.quantity or 1)
+            if per_bundle <= 0:
+                continue
+            can_make = int(_variant_stock_total(component) // per_bundle)
+            available = can_make if available is None else min(available,
+                                                               can_make)
+        return Decimal(available if available is not None else 0)
+    if not variant.is_track_inventory:
+        return None
+    return _variant_stock_total(variant)
+
+
 class ProductVariantSerializer(serializers.ModelSerializer):
     unit_code = serializers.CharField(source="unit.code", read_only=True, default=None)
     unit_name = serializers.CharField(source="unit.name", read_only=True, default=None)
     status_code = serializers.CharField(source="status.code", read_only=True, default=None)
     images = ProductImageSerializer(many=True, read_only=True)
+    is_bundle = serializers.SerializerMethodField()
+    components = serializers.SerializerMethodField()
+    available_quantity = serializers.SerializerMethodField()
+    in_stock = serializers.SerializerMethodField()
 
     class Meta:
         model = ProductVariant
         fields = ["id", "product_id", "sku", "barcode", "volume_ml",
                   "unit_id", "unit_code", "unit_name", "sale_price",
                   "compare_price", "weight_gram", "is_default", "status_code",
-                  "sort_order", "is_active", "images"]
+                  "sort_order", "is_active", "is_track_inventory",
+                  "is_bundle", "components", "available_quantity",
+                  "in_stock", "images"]
+
+    @extend_schema_field(serializers.BooleanField())
+    def get_is_bundle(self, obj):
+        return bool(getattr(obj.product, "is_bundle", False)) \
+            or bool(_live_combo_items(obj))
+
+    @extend_schema_field(serializers.ListField(
+        child=serializers.DictField()))
+    def get_components(self, obj):
+        return [serialize_component(item)
+                for item in _live_combo_items(obj)]
+
+    @extend_schema_field(serializers.CharField(allow_null=True))
+    def get_available_quantity(self, obj):
+        available = variant_available_quantity(obj)
+        return str(available) if available is not None else None
+
+    @extend_schema_field(serializers.BooleanField())
+    def get_in_stock(self, obj):
+        available = variant_available_quantity(obj)
+        return available is None or available > 0
 
 
 class ProductSerializer(serializers.ModelSerializer):
     category_code = serializers.CharField(source="category.code", read_only=True)
     category_name = serializers.CharField(source="category.name", read_only=True)
+    category_slug = serializers.CharField(source="category.slug", read_only=True)
+    # Nested shapes the storefront reads (nameOf(product.category));
+    # flat *_code/*_name fields above are kept for older consumers.
+    category = serializers.SerializerMethodField()
     brand_code = serializers.CharField(source="brand.code", read_only=True)
     brand_name = serializers.CharField(source="brand.name", read_only=True)
+    brand_slug = serializers.CharField(source="brand.slug", read_only=True,
+                                       default=None)
+    brand = serializers.SerializerMethodField()
     origin_country_code = serializers.CharField(
         source="origin_country.code", read_only=True, default=None)
     status_code = serializers.CharField(source="status.code", read_only=True, default=None)
     variants = ProductVariantSerializer(many=True, read_only=True)
     images = serializers.SerializerMethodField()
+    image_url = serializers.SerializerMethodField()
+    components = serializers.SerializerMethodField()
+    price = serializers.SerializerMethodField()
+    min_price = serializers.SerializerMethodField()
+    max_price = serializers.SerializerMethodField()
 
     class Meta:
         model = Product
         fields = ["id", "category_id", "category_code", "category_name",
-                  "brand_id", "brand_code", "brand_name", "code", "name",
+                  "category_slug", "category",
+                  "brand_id", "brand_code", "brand_name", "brand_slug",
+                  "brand",
+                  "code", "name",
                   "slug", "short_description", "description",
                   "origin_country_id", "origin_country_code",
                   "alcohol_percentage", "meta_title", "meta_description",
-                  "status_code", "is_featured", "is_active", "sort_order",
-                  "variants", "images"]
+                  "status_code", "is_featured", "is_active", "is_bundle",
+                  "sort_order", "price", "min_price", "max_price",
+                  "components", "variants", "images", "image_url"]
+
+    @extend_schema_field(serializers.DictField())
+    def get_category(self, obj):
+        category = obj.category
+        return {"id": category.id, "code": category.code,
+                "name": category.name, "slug": category.slug,
+                "parent_id": category.parent_id}
+
+    @extend_schema_field(serializers.DictField())
+    def get_brand(self, obj):
+        brand = obj.brand
+        return {"id": brand.id, "code": brand.code, "name": brand.name,
+                "slug": brand.slug}
 
     @extend_schema_field(ProductImageSerializer(many=True))
     def get_images(self, obj):
         images = []
         for variant in obj.variants.all():
             images.extend(variant.images.all())
+        images = [i for i in images if i.deleted_at is None]
         images.sort(key=lambda i: (not i.is_thumbnail, i.display_order, i.id))
         return ProductImageSerializer(images, many=True,
                                       context=self.context).data
+
+    @extend_schema_field(serializers.CharField(allow_null=True))
+    def get_image_url(self, obj):
+        for image in self.get_images(obj):
+            if image.get("image_url"):
+                return image["image_url"]
+        return None
+
+    @extend_schema_field(serializers.ListField(
+        child=serializers.DictField()))
+    def get_components(self, obj):
+        components = []
+        for variant in obj.variants.all():
+            if variant.deleted_at is not None:
+                continue
+            components.extend(serialize_component(item)
+                              for item in _live_combo_items(variant))
+        return components
+
+    def _prices(self, obj):
+        return [v.sale_price for v in obj.variants.all()
+                if v.deleted_at is None and v.is_active
+                and v.sale_price is not None]
+
+    @extend_schema_field(serializers.CharField(allow_null=True))
+    def get_price(self, obj):
+        prices = self._prices(obj)
+        return str(min(prices)) if prices else None
+
+    @extend_schema_field(serializers.CharField(allow_null=True))
+    def get_min_price(self, obj):
+        return self.get_price(obj)
+
+    @extend_schema_field(serializers.CharField(allow_null=True))
+    def get_max_price(self, obj):
+        prices = self._prices(obj)
+        return str(max(prices)) if prices else None
 
 
 class AdminProductVariantSerializer(ProductVariantSerializer):
@@ -135,7 +299,8 @@ class AdminProductVariantSerializer(ProductVariantSerializer):
                   "unit_id", "unit_code", "unit_name", "cost_price",
                   "sale_price", "compare_price", "weight_gram",
                   "stock_alert", "is_track_inventory", "is_default",
-                  "status_code", "sort_order", "is_active", "images"]
+                  "status_code", "sort_order", "is_active", "is_bundle",
+                  "components", "available_quantity", "in_stock", "images"]
 
 
 class AdminProductSerializer(ProductSerializer):
@@ -504,17 +669,56 @@ class InventoryRowSerializer(serializers.Serializer):
                                            read_only=True)
     warehouse_name = serializers.CharField(source="warehouse.warehouse_name",
                                            read_only=True)
+    # Stock is held per person: the warehouse manager is that person.
+    staff_id = serializers.IntegerField(
+        source="warehouse.manager_staff_id", read_only=True, default=None)
+    staff_name = serializers.CharField(
+        source="warehouse.manager_staff.full_name", read_only=True,
+        default=None)
+    person_id = serializers.IntegerField(
+        source="warehouse.manager_staff_id", read_only=True, default=None)
+    person_name = serializers.CharField(
+        source="warehouse.manager_staff.full_name", read_only=True,
+        default=None)
     product_variant_id = serializers.IntegerField(read_only=True)
+    variant_id = serializers.IntegerField(source="product_variant_id",
+                                          read_only=True)
     sku = serializers.CharField(source="product_variant.sku", read_only=True)
     product_id = serializers.IntegerField(source="product_variant.product_id",
                                          read_only=True)
     product_name = serializers.CharField(source="product_variant.product.name",
                                          read_only=True)
+    product_slug = serializers.CharField(source="product_variant.product.slug",
+                                         read_only=True, default=None)
+    category_id = serializers.IntegerField(
+        source="product_variant.product.category_id", read_only=True)
+    category_code = serializers.CharField(
+        source="product_variant.product.category.code", read_only=True)
+    category_name = serializers.CharField(
+        source="product_variant.product.category.name", read_only=True)
+    volume_ml = serializers.IntegerField(
+        source="product_variant.volume_ml", read_only=True, default=None)
+    is_bundle = serializers.BooleanField(
+        source="product_variant.product.is_bundle", read_only=True)
+    is_track_inventory = serializers.BooleanField(
+        source="product_variant.is_track_inventory", read_only=True)
     quantity = serializers.DecimalField(max_digits=12, decimal_places=2,
                                         read_only=True)
     stock_alert = serializers.IntegerField(source="product_variant.stock_alert",
                                            read_only=True)
+    is_low_stock = serializers.SerializerMethodField()
+    sale_price = serializers.DecimalField(
+        source="product_variant.sale_price", max_digits=12,
+        decimal_places=2, read_only=True, default=None)
+    cost_price = serializers.DecimalField(
+        source="product_variant.cost_price", max_digits=12,
+        decimal_places=2, read_only=True, default=None)
     updated_at = serializers.DateTimeField(read_only=True)
+
+    @extend_schema_field(serializers.BooleanField())
+    def get_is_low_stock(self, obj):
+        return (obj.quantity or Decimal("0")) <= Decimal(
+            obj.product_variant.stock_alert or 0)
 
 
 class HealthSerializer(serializers.Serializer):

@@ -31,3 +31,17 @@ def order_payload(variant_id, **overrides):
     }
     payload.update(overrides)
     return payload
+
+
+def add_stock(variant, quantity="100", warehouse_code="WH-HUNG-LE"):
+    """Give a variant sellable stock (public orders now deduct stock
+    and reject when insufficient)."""
+    from apps.warehouse.models import Warehouse, WarehouseInventory
+
+    warehouse = Warehouse.objects.get(warehouse_code=warehouse_code)
+    row, _ = WarehouseInventory.objects.get_or_create(
+        warehouse=warehouse, product_variant=variant,
+        defaults={"quantity": Decimal("0")})
+    row.quantity = Decimal(quantity)
+    row.save(update_fields=["quantity", "updated_at"])
+    return row

@@ -20,7 +20,7 @@ from decimal import Decimal, InvalidOperation
 from django.core.validators import URLValidator, validate_email
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db import transaction
-from django.db.models import Prefetch, Q
+from django.db.models import Min, Prefetch, Q
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from django.utils.text import slugify as django_slugify
@@ -35,14 +35,19 @@ from api.serializers import (
     ProductImageSerializer, RecipeSerializer, SupplierSerializer,
     UnitSerializer, WarehouseSerializer,
 )
-from api.views import audit, paginate
+from api import querying
+from api.views import (
+    PRODUCT_SORTS, apply_category_filter, audit, paginate,
+    variant_prefetches,
+)
 from apps.catalog.models import (
     Brand, Category, Country, Product, ProductImage, ProductStatus,
     ProductVariant, Recipe, Unit,
 )
 from apps.purchase.models import Supplier, SupplierType
 from apps.staff.models import Staff
-from apps.warehouse.models import Warehouse
+from apps.combo.models import ComboItem
+from apps.warehouse.models import Warehouse, WarehouseInventory
 from shared.permissions.permissions import IsStaff
 from shared.responses.responses import ApiResponse
 
@@ -201,12 +206,8 @@ def _get_lookup(model, code, name):
 def admin_products_queryset():
     variants = (
         ProductVariant.objects.filter(deleted_at__isnull=True)
-        .select_related("unit", "status")
-        .prefetch_related(Prefetch(
-            "images",
-            queryset=ProductImage.objects.filter(deleted_at__isnull=True)
-            .select_related("image_type")
-            .order_by("-is_thumbnail", "display_order", "id")))
+        .select_related("unit", "status", "product")
+        .prefetch_related(*variant_prefetches())
         .order_by("sort_order", "id"))
     return (
         Product.objects.filter(deleted_at__isnull=True)
@@ -314,6 +315,8 @@ def _save_variants(request, product, variants_data):
         for field in ("is_active", "is_default", "is_track_inventory"):
             if field in item:
                 values[field] = parse_bool(item[field], field, item_errors)
+        if product.is_bundle:
+            values["is_track_inventory"] = False
         sort_value = item.get("sort_order", item.get("sort"))
         if "sort_order" in item or "sort" in item:
             values["sort_order"] = parse_int(sort_value, "sort_order",
@@ -480,6 +483,96 @@ def _save_images(request, product, images_data):
         ).exclude(pk=thumbnail.pk).update(is_thumbnail=False)
 
 
+def parse_components(raw, *, bundle_product=None, required=False):
+    """Validate components[{variant_id, quantity}] -> [(variant, qty)].
+
+    Accepts a list or a JSON string (multipart forms). Component
+    variants must exist, must not themselves be bundles (no nesting),
+    and must not belong to the bundle product itself.
+    """
+    import json as _json
+
+    if raw in (None, ""):
+        if required:
+            raise serializers.ValidationError(
+                {"components": "At least one component is required."})
+        return None
+    if isinstance(raw, str):
+        try:
+            raw = _json.loads(raw)
+        except ValueError:
+            raise serializers.ValidationError(
+                {"components": "Must be a JSON list."})
+    if not isinstance(raw, list) or (required and not raw):
+        raise serializers.ValidationError(
+            {"components": "Must be a non-empty list."})
+    errors = {}
+    parsed = []
+    seen = set()
+    for index, item in enumerate(raw):
+        prefix = f"components[{index}]"
+        if not isinstance(item, dict):
+            errors[prefix] = "Must be an object."
+            continue
+        variant_id = (item.get("variant_id")
+                      or item.get("product_variant_id")
+                      or item.get("component_variant_id")
+                      or item.get("id"))
+        if variant_id in (None, "") or not str(variant_id).isdigit():
+            errors[f"{prefix}.variant_id"] = "This field is required."
+            continue
+        variant_id = int(variant_id)
+        if variant_id in seen:
+            errors[f"{prefix}.variant_id"] = "Duplicate component."
+            continue
+        seen.add(variant_id)
+        item_errors = {}
+        quantity = parse_decimal(
+            item.get("quantity", 1), "quantity", item_errors,
+            minimum=Decimal("0.01"))
+        if item_errors:
+            errors.update({f"{prefix}.{k}": v
+                           for k, v in item_errors.items()})
+            continue
+        variant = (ProductVariant.objects
+                   .select_related("product")
+                   .filter(pk=variant_id, deleted_at__isnull=True,
+                           product__deleted_at__isnull=True).first())
+        if variant is None:
+            errors[f"{prefix}.variant_id"] = "Variant not found."
+            continue
+        if variant.product.is_bundle:
+            errors[f"{prefix}.variant_id"] = \
+                "Component cannot itself be a bundle."
+            continue
+        if bundle_product is not None and \
+                variant.product_id == bundle_product.id:
+            errors[f"{prefix}.variant_id"] = \
+                "Bundle cannot contain its own variant."
+            continue
+        parsed.append((variant, quantity))
+    if errors:
+        raise serializers.ValidationError(errors)
+    return parsed
+
+
+def save_components(request, bundle_variant, components):
+    """Full-replace ComboItems of a bundle variant (soft-delete rest)."""
+    desired_ids = []
+    for index, (component, quantity) in enumerate(components):
+        desired_ids.append(component.id)
+        ComboItem.objects.update_or_create(
+            combo_variant=bundle_variant, component_variant=component,
+            defaults={"quantity": quantity, "is_required": True,
+                      "display_order": index + 1,
+                      "deleted_at": None, "deleted_by": None,
+                      "updated_by": request.user})
+    ComboItem.objects.filter(
+        combo_variant=bundle_variant, deleted_at__isnull=True,
+    ).exclude(component_variant_id__in=desired_ids).update(
+        deleted_at=timezone.now(), deleted_by=request.user)
+
+
 def _save_product(request, product, data):
     creating = product is None
     errors = {}
@@ -554,7 +647,7 @@ def _save_product(request, product, data):
         if alcohol is not None and alcohol > 100:
             errors["alcohol_percentage"] = "Must be <= 100."
         values["alcohol_percentage"] = alcohol
-    for field in ("is_featured", "is_active"):
+    for field in ("is_featured", "is_active", "is_bundle"):
         if present(field):
             values[field] = parse_bool(data[field], field, errors)
     if present("sort_order", "sort"):
@@ -577,8 +670,35 @@ def _save_product(request, product, data):
                 setattr(product, field, value)
             product.updated_by = request.user
             product.save()
+        # Combo/Gift Box category (or a components payload) implies a
+        # bundle unless is_bundle was explicitly sent.
+        category = values.get("category") or product.category
+        if "is_bundle" not in values and (
+                category.code in ("COMBO", "GIFT_BOX")
+                or data.get("components")):
+            product.is_bundle = True
+            product.save(update_fields=["is_bundle", "updated_at"])
         _save_variants(request, product, data.get("variants"))
         _save_images(request, product, data.get("images"))
+        if data.get("components") is not None:
+            components = parse_components(
+                data.get("components"), bundle_product=product,
+                required=bool(product.is_bundle))
+            if components is not None:
+                bundle_variant = _default_variant(product)
+                if bundle_variant is None:
+                    raise serializers.ValidationError(
+                        {"components":
+                         "Product has no variant to attach components to."})
+                if not product.is_bundle:
+                    product.is_bundle = True
+                    product.save(update_fields=["is_bundle", "updated_at"])
+                save_components(request, bundle_variant, components)
+        if product.is_bundle:
+            product.variants.filter(deleted_at__isnull=True).update(
+                is_track_inventory=False)
+            WarehouseInventory.objects.filter(
+                product_variant__product=product, quantity=0).delete()
     return product
 
 
@@ -590,33 +710,35 @@ class AdminProductListCreateView(APIView):
     @extend_schema(operation_id="admin_products_list")
     def get(self, request):
         qs = admin_products_queryset()
-        search = request.query_params.get("search") \
-            or request.query_params.get("q")
+        search = querying.search_term(request)
         if search:
             qs = qs.filter(Q(name__icontains=search)
                            | Q(code__icontains=search)
                            | Q(slug__icontains=search)
                            | Q(variants__sku__icontains=search)).distinct()
-        category = request.query_params.get("category") \
-            or request.query_params.get("category_id")
-        if category:
-            qs = qs.filter(Q(category__slug=category)
-                           | Q(category__code=category)
-                           | (Q(category_id=category)
-                              if str(category).isdigit() else Q()))
-        brand = request.query_params.get("brand") \
-            or request.query_params.get("brand_id")
+        qs = apply_category_filter(qs, request)
+        brand = querying.param(request, "brand", "brand_id")
         if brand:
             qs = qs.filter(Q(brand__slug=brand) | Q(brand__code=brand)
                            | (Q(brand_id=brand)
                               if str(brand).isdigit() else Q()))
-        is_active = request.query_params.get("is_active")
-        if is_active not in (None, ""):
-            errors = {}
-            parsed = parse_bool(is_active, "is_active", errors)
-            if errors:
-                raise serializers.ValidationError(errors)
-            qs = qs.filter(is_active=parsed)
+        for field in ("is_active", "is_featured", "is_bundle"):
+            value = querying.bool_param(request, field)
+            if value is not None:
+                qs = qs.filter(**{field: value})
+        status_code = querying.param(request, "status", "status_code")
+        if status_code:
+            qs = qs.filter(status__code=status_code.upper())
+        qs = querying.apply_date_range(qs, request, "created_at")
+        sort = querying.param(request, "sort", "ordering",
+                              "order_by") or ""
+        if "price" in sort:
+            qs = qs.annotate(_min_price=Min(
+                "variants__sale_price",
+                filter=Q(variants__deleted_at__isnull=True)))
+        qs = querying.apply_sort(
+            qs, request, PRODUCT_SORTS,
+            default=["sort_order", "-is_featured", "name", "id"])
         return paginate(request, self, qs, AdminProductSerializer)
 
     def post(self, request):
@@ -1019,7 +1141,22 @@ class AdminMasterdataListCreateView(APIView):
             parent_id = request.query_params["parent_id"]
             qs = qs.filter(parent_id=None) if parent_id in (
                 "null", "none", "0") else qs.filter(parent_id=parent_id)
-        qs = qs.order_by(*config["order"])
+        sort_whitelist = {"id": "id", "created_at": "created_at",
+                          "updated_at": "updated_at"}
+        model_fields = {f.name for f in config["model"]._meta.fields}
+        for alias in ("name", "code", "slug", "sort_order",
+                      "warehouse_name", "supplier_name"):
+            if alias in model_fields:
+                sort_whitelist[alias] = alias
+        if "warehouse_name" in model_fields:
+            sort_whitelist["name"] = "warehouse_name"
+        if "supplier_name" in model_fields:
+            sort_whitelist["name"] = "supplier_name"
+        qs = querying.apply_date_range(qs, request, "created_at")
+        qs = querying.apply_sort(qs, request, sort_whitelist,
+                                 default=config["order"] + ["id"]
+                                 if "id" not in config["order"]
+                                 else config["order"])
         self.serializer_class = config["serializer"]
         return paginate(request, self, qs, config["serializer"])
 
@@ -1181,6 +1318,11 @@ class AdminRecipeListCreateView(APIView):
             if errors:
                 raise serializers.ValidationError(errors)
             qs = qs.filter(is_active=parsed)
+        qs = querying.apply_sort(
+            qs, request,
+            {"sort_order": "sort_order", "name": "name",
+             "created_at": "created_at", "id": "id"},
+            default=["sort_order", "id"])
         return paginate(request, self, qs, RecipeSerializer)
 
     def post(self, request):

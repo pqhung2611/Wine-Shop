@@ -212,6 +212,7 @@ export default function CatalogTab({ onUnauthorized }: { onUnauthorized: () => v
   const [newImageUrl, setNewImageUrl] = useState("");
   const [openingId, setOpeningId] = useState<number | null>(null);
   const [deletingId, setDeletingId] = useState<number | null>(null);
+  const [togglingId, setTogglingId] = useState<number | null>(null);
   const [deletingImageKey, setDeletingImageKey] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -228,7 +229,7 @@ export default function CatalogTab({ onUnauthorized }: { onUnauthorized: () => v
   const loadProducts = useCallback(async () => {
     setLoading(true);
     try {
-      const params = new URLSearchParams({ page_size: "100" });
+      const params = new URLSearchParams({ page_size: "100", is_bundle: "false" });
       if (query.trim()) params.set("search", query.trim());
       if (categoryFilter) params.set("category", categoryFilter);
       const data = await apiFetch<unknown>(`/admin/products/?${params.toString()}`);
@@ -600,6 +601,29 @@ export default function CatalogTab({ onUnauthorized }: { onUnauthorized: () => v
     }
   };
 
+  const toggleActive = async (row: Row) => {
+    const id = idOf(row.id);
+    if (id === null) return;
+    const next = !boolOf(row.is_active, true);
+    setTogglingId(id);
+    setError(null);
+    try {
+      await apiFetch(`/admin/products/${id}/`, {
+        method: "PATCH",
+        body: JSON.stringify({ is_active: next }),
+      });
+      setProducts((prev) =>
+        prev.map((r) => (idOf(r.id) === id ? { ...r, is_active: next } : r)),
+      );
+      setMsg(`“${rowName(row)}” đã ${next ? "hiển thị" : "ẩn"} trên trang bán hàng.`);
+    } catch (err) {
+      if (is401(err)) return onUnauthorized();
+      setError(errorText(err, "Không đổi được trạng thái hiển thị."));
+    } finally {
+      setTogglingId(null);
+    }
+  };
+
   const variantSummary = (row: Row): string => {
     const variants = Array.isArray(row.variants) ? (row.variants as Row[]) : [];
     if (!variants.length) return "Chưa có biến thể";
@@ -619,7 +643,7 @@ export default function CatalogTab({ onUnauthorized }: { onUnauthorized: () => v
   };
 
   return (
-    <section className="mt-7">
+    <section>
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h2 className="flex items-center gap-2.5 text-2xl font-black tracking-tight text-white uppercase italic">
@@ -1141,7 +1165,22 @@ export default function CatalogTab({ onUnauthorized }: { onUnauthorized: () => v
                       {variantSummary(row)}
                     </p>
                   </div>
-                  <div className="flex flex-wrap gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={boolOf(row.is_active, true)}
+                      aria-label={`${boolOf(row.is_active, true) ? "Ẩn" : "Hiện"} ${rowName(row)} trên web`}
+                      title={boolOf(row.is_active, true) ? "Đang hiển thị — bấm để ẩn" : "Đang ẩn — bấm để hiện"}
+                      disabled={id !== null && togglingId === id}
+                      onClick={() => void toggleActive(row)}
+                      className={`relative h-8 w-14 shrink-0 rounded-full transition disabled:opacity-50 ${boolOf(row.is_active, true) ? "bg-orange-500" : "bg-emerald-100/20"}`}
+                    >
+                      <span
+                        aria-hidden
+                        className={`absolute top-1 size-6 rounded-full bg-white transition-all ${boolOf(row.is_active, true) ? "left-7" : "left-1"}`}
+                      />
+                    </button>
                     <button
                       type="button"
                       disabled={id !== null && openingId === id}

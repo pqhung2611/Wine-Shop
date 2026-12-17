@@ -153,3 +153,302 @@ def create_inventory_transaction(*, type_code, type_name, reference_type,
         note=note,
         created_by=user if getattr(user, "pk", None) else None,
     )
+
+
+# ---------------------------------------------------------------------------
+# Bundle expansion + stock deduction for orders
+# ---------------------------------------------------------------------------
+class InsufficientStockError(Exception):
+    """Raised when total stock cannot cover an order.
+
+    ``details``: [{product_variant_id, sku, product_name, required,
+    available}] — surfaced to the client as a clear 400.
+    """
+
+    def __init__(self, details):
+        self.details = details
+        names = ", ".join(
+            f"{d['product_name']} ({d['sku']}): cần {d['required']}, "
+            f"còn {d['available']}" for d in details)
+        super().__init__(f"Không đủ tồn kho: {names}")
+
+
+class BundleConfigurationError(Exception):
+    """A bundle product without components cannot be sold/fulfilled."""
+
+
+def live_combo_items(variant):
+    items = [i for i in variant.combo_items.all() if i.deleted_at is None]
+    items.sort(key=lambda i: (i.display_order or 0, i.id))
+    return items
+
+
+def is_bundle_variant(variant):
+    return bool(getattr(variant.product, "is_bundle", False)) \
+        or bool(live_combo_items(variant))
+
+
+def expand_requirements(lines, _depth=0):
+    """Expand [(variant, quantity)] into stock requirements.
+
+    Bundle lines expand to their ComboItem components (recursively);
+    normal tracked variants require themselves; untracked non-bundle
+    variants require nothing. Returns {variant_id: {"variant": v,
+    "quantity": Decimal, "notes": [str]}}.
+    """
+    if _depth > 5:
+        raise BundleConfigurationError(
+            "Bundle lồng nhau quá sâu / vòng lặp thành phần.")
+    requirements = {}
+
+    def add(variant, quantity, note=None):
+        entry = requirements.setdefault(
+            variant.id, {"variant": variant, "quantity": Decimal("0"),
+                         "notes": []})
+        entry["quantity"] += Decimal(quantity)
+        if note and note not in entry["notes"]:
+            entry["notes"].append(note)
+
+    for variant, quantity in lines:
+        quantity = Decimal(quantity)
+        items = live_combo_items(variant)
+        if getattr(variant.product, "is_bundle", False) or items:
+            if not items:
+                raise BundleConfigurationError(
+                    f"Bundle '{variant.product.name}' ({variant.sku}) "
+                    "chưa cấu hình thành phần nên chưa bán được.")
+            for item in items:
+                component = item.component_variant
+                component_qty = quantity * Decimal(item.quantity)
+                note = (f"Thành phần bundle {variant.product.name} "
+                        f"({variant.sku})")
+                if is_bundle_variant(component):
+                    nested = expand_requirements(
+                        [(component, component_qty)], _depth + 1)
+                    for entry in nested.values():
+                        add(entry["variant"], entry["quantity"], note)
+                elif component.is_track_inventory:
+                    add(component, component_qty, note)
+            continue
+        if variant.is_track_inventory:
+            add(variant, quantity)
+    return requirements
+
+
+def bundle_snapshot_note(variant, quantity):
+    """Order-item note snapshot for a bundle line (None if not bundle)."""
+    items = live_combo_items(variant)
+    if not (getattr(variant.product, "is_bundle", False) or items):
+        return None
+    parts = []
+    for item in items:
+        component = item.component_variant
+        label = component.product.name if component else "?"
+        if component and component.volume_ml:
+            label += f" {component.volume_ml}ml"
+        parts.append(
+            f"{label} ({component.sku if component else '?'}) "
+            f"x{item.quantity:g}" if hasattr(item.quantity, "__float__")
+            else f"{label} x{item.quantity}")
+    return (f"Bundle: {variant.product.name} ({variant.sku}) "
+            f"x{quantity:g} gồm: " + "; ".join(parts))
+
+
+def default_warehouse_code():
+    code = getattr(settings, "DEFAULT_WAREHOUSE_CODE", "") or ""
+    if code:
+        return code
+    try:
+        from apps.system.models import SystemSetting
+        setting = SystemSetting.objects.filter(
+            setting_key="DEFAULT_WAREHOUSE_CODE", deleted_at__isnull=True,
+            is_active=True).first()
+        if setting and setting.setting_value:
+            return setting.setting_value.strip()
+    except Exception:
+        pass
+    return "WH-HUNG-LE"
+
+
+def ordered_warehouses():
+    """Active warehouses, default warehouse first, then by id."""
+    from apps.warehouse.models import Warehouse
+
+    warehouses = list(Warehouse.objects.filter(
+        is_active=True, deleted_at__isnull=True).order_by("id"))
+    code = default_warehouse_code()
+    warehouses.sort(key=lambda w: (w.warehouse_code != code, w.id))
+    return warehouses
+
+
+def allocate_stock(requirements):
+    """Lock inventory rows and plan allocations for requirements.
+
+    Prefers a single warehouse that can cover everything (default
+    warehouse first — stock is held per person); otherwise splits a
+    variant across warehouses default-first. Raises
+    InsufficientStockError when the total across warehouses is short.
+    Must run inside transaction.atomic().
+    """
+    from apps.warehouse.models import WarehouseInventory
+
+    if not requirements:
+        return []
+    warehouses = ordered_warehouses()
+    warehouse_by_id = {w.id: w for w in warehouses}
+    rows = list(
+        WarehouseInventory.objects.select_for_update()
+        .filter(product_variant_id__in=list(requirements),
+                warehouse_id__in=list(warehouse_by_id))
+        .order_by("warehouse_id", "product_variant_id"))
+    stock = {}  # (warehouse_id, variant_id) -> Decimal
+    for row in rows:
+        stock[(row.warehouse_id, row.product_variant_id)] = \
+            row.quantity or Decimal("0")
+
+    insufficient = []
+    for variant_id, entry in requirements.items():
+        available = sum(
+            (qty for (wh_id, vid), qty in stock.items() if vid == variant_id),
+            Decimal("0"))
+        if available < entry["quantity"]:
+            variant = entry["variant"]
+            insufficient.append({
+                "product_variant_id": variant_id,
+                "sku": variant.sku,
+                "product_name": variant.product.name,
+                "required": str(entry["quantity"]),
+                "available": str(available),
+            })
+    if insufficient:
+        raise InsufficientStockError(insufficient)
+
+    def allocation(warehouse, entry, quantity):
+        variant = entry["variant"]
+        return {
+            "warehouse": warehouse,
+            "warehouse_id": warehouse.id,
+            "warehouse_code": warehouse.warehouse_code,
+            "warehouse_name": warehouse.warehouse_name,
+            "product_variant_id": variant.id,
+            "variant": variant,
+            "sku": variant.sku,
+            "product_name": variant.product.name,
+            "quantity": Decimal(quantity),
+            "notes": list(entry["notes"]),
+        }
+
+    # Single warehouse covering everything?
+    for warehouse in warehouses:
+        if all(stock.get((warehouse.id, vid), Decimal("0"))
+               >= entry["quantity"]
+               for vid, entry in requirements.items()):
+            return [allocation(warehouse, entry, entry["quantity"])
+                    for entry in requirements.values()]
+
+    allocations = []
+    for variant_id, entry in requirements.items():
+        remaining = entry["quantity"]
+        for warehouse in warehouses:
+            if remaining <= 0:
+                break
+            available = stock.get((warehouse.id, variant_id), Decimal("0"))
+            if available <= 0:
+                continue
+            take = min(available, remaining)
+            allocations.append(allocation(warehouse, entry, take))
+            remaining -= take
+    return allocations
+
+
+def deduct_stock(*, requirements, reference_type, reference_id,
+                 type_code="SALE", type_name="Bán hàng", user=None,
+                 note=None):
+    """Allocate + deduct stock, writing one inventory transaction.
+
+    Returns allocation dicts (JSON-safe copies are made by callers via
+    public_allocations()). No-op (returns []) when nothing is tracked.
+    """
+    allocations = allocate_stock(requirements)
+    if not allocations:
+        return []
+    txn = create_inventory_transaction(
+        type_code=type_code, type_name=type_name,
+        reference_type=reference_type, reference_id=reference_id,
+        user=user, note=note)
+    for alloc in allocations:
+        apply_inventory_change(
+            warehouse=alloc["warehouse"], variant=alloc["variant"],
+            delta=-alloc["quantity"], movement_code="OUT",
+            transaction_obj=txn, user=user,
+            note="; ".join(alloc["notes"]) or note)
+    return allocations
+
+
+def public_allocations(allocations):
+    return [{
+        "warehouse_id": a["warehouse_id"],
+        "warehouse_code": a["warehouse_code"],
+        "warehouse_name": a["warehouse_name"],
+        "product_variant_id": a["product_variant_id"],
+        "sku": a["sku"],
+        "product_name": a["product_name"],
+        "quantity": str(a["quantity"]),
+    } for a in allocations]
+
+
+def order_stock_net(order_id):
+    """Net deducted quantity per (warehouse, variant) for an order.
+
+    Positive = stock currently out because of this order. Orders made
+    before stock deduction existed have no SALE ledger -> net empty.
+    """
+    from apps.inventory.models import InventoryTransactionItem
+
+    net = {}
+    items = (InventoryTransactionItem.objects
+             .filter(inventory_transaction__reference_type="ORDER",
+                     inventory_transaction__reference_id=order_id)
+             .select_related("warehouse", "product_variant",
+                             "product_variant__product",
+                             "inventory_movement"))
+    for item in items:
+        key = (item.warehouse_id, item.product_variant_id)
+        entry = net.setdefault(key, {
+            "warehouse": item.warehouse,
+            "variant": item.product_variant,
+            "quantity": Decimal("0")})
+        if item.inventory_movement.code == "OUT":
+            entry["quantity"] += item.quantity
+        elif item.inventory_movement.code == "IN":
+            entry["quantity"] -= item.quantity
+    return {k: v for k, v in net.items() if v["quantity"] > 0}
+
+
+def restock_order(order, user=None):
+    """Return an order's deducted stock (cancel/return). Idempotent:
+    only the current net-out quantity is put back, to the same
+    warehouses it came from."""
+    net = order_stock_net(order.id)
+    if not net:
+        return []
+    txn = create_inventory_transaction(
+        type_code="RETURN", type_name="Trả hàng / hủy đơn",
+        reference_type="ORDER", reference_id=order.id, user=user,
+        note=f"Hoàn tồn đơn {order.order_no}")
+    allocations = []
+    for entry in net.values():
+        warehouse, variant = entry["warehouse"], entry["variant"]
+        apply_inventory_change(
+            warehouse=warehouse, variant=variant,
+            delta=entry["quantity"], movement_code="IN",
+            transaction_obj=txn, user=user,
+            note=f"Hoàn tồn đơn {order.order_no}")
+        allocations.append({
+            "warehouse": warehouse, "warehouse_id": warehouse.id,
+            "warehouse_code": warehouse.warehouse_code,
+            "warehouse_name": warehouse.warehouse_name,
+            "product_variant_id": variant.id, "variant": variant,
+            "sku": variant.sku, "product_name": variant.product.name,
+            "quantity": entry["quantity"], "notes": []})
+    return allocations

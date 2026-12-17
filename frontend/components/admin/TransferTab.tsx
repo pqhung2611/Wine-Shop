@@ -1,14 +1,13 @@
 "use client";
 
-import { useMemo, useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { ArrowRightLeft, CircleAlert, LoaderCircle } from "lucide-react";
-import { ApiError, apiFetch } from "@/lib/api";
+import { ApiError, apiFetch, parsePaginated } from "@/lib/api";
 import {
   inventoryQty,
   pick,
   textOf,
   variantIdOf,
-  warehouseNameOf,
   type Row,
   type StaffMember,
 } from "@/lib/adminOps";
@@ -26,12 +25,10 @@ const TRANSFER_ENDPOINTS = [
 
 export default function TransferTab({
   staff,
-  inventory,
   onTransferred,
   onUnauthorized,
 }: {
   staff: StaffMember[];
-  inventory: Row[];
   onTransferred: () => void;
   onUnauthorized: () => void;
 }) {
@@ -47,16 +44,39 @@ export default function TransferTab({
   const from = staff.find((s) => s.name === fromName) ?? staff[0];
   const to = staff.find((s) => s.name === toName) ?? staff[1] ?? staff[0];
 
-  const sourceRows = useMemo(
-    () =>
-      inventory.filter((r) => {
-        const owner = warehouseNameOf(r);
-        if (from && owner) return owner === from.name;
-        const wid = pick(r, ["warehouse_id"]);
-        return from?.warehouseId != null && Number(wid) === from.warehouseId;
-      }),
-    [inventory, from],
-  );
+  // Source stock is fetched per person from the server (bounded page),
+  // not from a whole-table inventory load.
+  const [sourceRows, setSourceRows] = useState<Row[]>([]);
+  const [sourceLoading, setSourceLoading] = useState(false);
+  const fromNameKey = from?.name ?? "";
+  useEffect(() => {
+    if (!fromNameKey) return;
+    let cancelled = false;
+    const t = window.setTimeout(() => setSourceLoading(true), 0);
+    const params = new URLSearchParams({
+      page: "1",
+      page_size: "100",
+      staff: fromNameKey,
+      in_stock: "true",
+      sort: "product_name",
+    });
+    apiFetch<unknown>(`/admin/inventory/?${params.toString()}`)
+      .then((data) => {
+        if (cancelled) return;
+        setSourceRows(parsePaginated<Row>(data).rows);
+        setSourceLoading(false);
+      })
+      .catch((err: unknown) => {
+        if (cancelled) return;
+        if (err instanceof ApiError && err.status === 401) return onUnauthorized();
+        setSourceRows([]);
+        setSourceLoading(false);
+      });
+    return () => {
+      cancelled = true;
+      window.clearTimeout(t);
+    };
+  }, [fromNameKey, onUnauthorized]);
 
   const submit = async (e: FormEvent) => {
     e.preventDefault();
@@ -142,7 +162,7 @@ export default function TransferTab({
   );
 
   return (
-    <section className="mt-7 max-w-3xl rounded-3xl border border-emerald-400/15 bg-[#0b1f13] p-6">
+    <section className="max-w-3xl rounded-3xl border border-emerald-400/15 bg-[#0b1f13] p-6">
       <h2 className="flex items-center gap-2.5 text-2xl font-black tracking-tight text-white uppercase italic">
         <ArrowRightLeft className="size-6 text-orange-500" aria-hidden /> Chia hàng giữa nhân viên
       </h2>
@@ -177,12 +197,15 @@ export default function TransferTab({
                   </option>
                 ))}
             </select>
-            {sourceRows.length === 0 && (
-              <span className="mt-1.5 block text-xs text-orange-300">
-                Chưa thấy dòng tồn nào thuộc kho của {from?.name}. Kiểm tra dữ liệu tồn kho /
-                tên kho theo nhân viên ở backend.
+            {sourceLoading ? (
+              <span className="mt-1.5 block text-xs text-emerald-100/55">
+                Đang tải tồn kho của {from?.name}…
               </span>
-            )}
+            ) : sourceRows.length === 0 ? (
+              <span className="mt-1.5 block text-xs text-orange-300">
+                Chưa thấy dòng tồn còn hàng nào thuộc kho của {from?.name}.
+              </span>
+            ) : null}
           </label>
           <label className={labelCls}>
             Số lượng *

@@ -28,19 +28,45 @@ Tests (SQLite): `.venv/bin/python manage.py test --settings=config.settings.test
 
 ## API (all responses `{success, message, data[, pagination|errors]}`)
 
+List endpoints also expose the flat contract at top level —
+`{count, page, page_size, results}` — with `data` == `results` and
+`pagination: {count, total_records, page, page_size, total_pages,
+has_next, has_previous}` for older frontends. Detail endpoints return
+the object in `data` (frontend must unwrap the envelope).
+
+Server-side list querying (admin orders/purchases/transfers/inventory/
+products/bundles, public products): `?page=&page_size=` (max 100),
+`?q=` search, `?status=CODE,CODE`, `?date_from=&date_to=` (inclusive,
+`from`/`to` aliases), `?staff_id=`/`?person_id=`/`?staff=`/`?person=`
+(id or name), `?product_id=`/`?variant_id=`/`?sku=`,
+`?sort=-field,field` (whitelisted per endpoint, unknown -> 400).
+
 Public:
 
 - `GET /api/health/`
 - `GET /api/categories/` · `GET /api/brands/`
-- `GET /api/products/` (`?category=&brand=&search=&featured=1`) — active
-  products only, with variants + images; `GET /api/products/<slug>/`
+- `GET /api/products/` (`?category=&brand=&q=&featured=1&is_bundle=`) —
+  active products only, with variants + images; category filter
+  includes child categories. Product shape: flat `category_code/name`
+  plus nested `category {id,code,name,slug,parent_id}` / `brand {...}`,
+  `is_bundle`, `price`/`min_price`/`max_price`, `image_url`,
+  `components[]`; each variant has `components[]`,
+  `available_quantity`, `in_stock`, `is_track_inventory`.
+  `GET /api/products/<slug>/` — same shape for one product.
 - `POST /api/orders/` — body: `customer_name`, `customer_phone`,
   `shipping_address`, optional receiver/email/note, `items:
   [{product_variant_id, quantity}]`, hidden honeypot field `website`
   (must stay empty), optional `captcha_token`. Prices/totals are always
   computed server-side; client-sent prices are ignored. Creates/finds the
   customer by phone, order status `NEW`, source `WEBSITE`, emails
-  `ORDER_NOTIFICATION_EMAILS`.
+  `ORDER_NOTIFICATION_EMAILS`. Stock is deducted at order creation
+  (bundle lines deduct their components; a single warehouse covering
+  everything wins — default warehouse first — otherwise the allocation
+  splits across warehouses; insufficient total -> 400 with
+  `errors.insufficient_stock[]` and no order is created). Response
+  adds `stock_allocations[]`; bundle order items carry a component
+  snapshot in `note`. Cancelling/returning an order restocks it,
+  reopening deducts again.
 
 Auth (session cookie; send `X-CSRFToken` from login/me/csrf response):
 
@@ -52,10 +78,23 @@ Auth (session cookie; send `X-CSRFToken` from login/me/csrf response):
 
 Staff only (authenticated active staff account):
 
-- `GET /api/admin/orders/` (`?status=&search=`) ·
-  `GET|PATCH /api/admin/orders/<id>/` (`status_code`, `internal_note`,
-  `delivery_date`, staff ids)
-- `GET /api/admin/inventory/` (`?warehouse_id=&low_stock=1`)
+- `GET /api/admin/overview/` (alias `/api/admin/dashboard/`) — counts,
+  revenue (today/month/year/total, optional `date_from/date_to` range),
+  orders by status, low stock, inventory totals per warehouse,
+  money bag, recent orders
+- `GET|POST /api/admin/bundles/`, `GET|PATCH|DELETE
+  /api/admin/bundles/<id>/`, `POST /api/admin/bundles/<id>/images/` —
+  combo/gift-box CRUD. Fields: `name`, `slug`, `category`
+  (`combo`|`gift-box`), `description`, `image_url` or multipart
+  `image`, `price`, `is_active`, `sort_order`,
+  `components: [{variant_id, quantity}]` (required on create,
+  full-replace on PATCH; components may not themselves be bundles).
+  Delete is soft. Bundles are `Product.is_bundle=True` with an
+  untracked variant and no stock of their own.
+- `GET /api/admin/orders/` · `GET|PATCH /api/admin/orders/<id>/`
+  (`status_code`, `internal_note`, `delivery_date`, staff ids)
+- `GET /api/admin/inventory/` (`?warehouse_id=&low_stock=1&in_stock=`,
+  bundles excluded unless `include_bundles=1`)
 - `POST /api/admin/purchases/` — creates purchase + items, increases
   stock, writes inventory ledger (`GET` lists purchases)
 - `POST /api/admin/inventory/adjustments/` — set actual quantities,
@@ -85,8 +124,11 @@ Staff only (authenticated active staff account):
 - No default user/password is seeded; use `createsuperuser` (provisions an
   OWNER staff record). `users.is_staff`/`is_superuser` are properties
   derived from the linked staff position — the design has no such columns.
-- Public orders do not decrement stock or check availability; stock moves
-  via purchases/adjustments (sale/transfer deduction is future work).
+- Public orders (and point redemptions) deduct stock immediately and
+  are rejected when total stock is insufficient — seed stock starts at
+  0, so enter purchases/adjustments before taking real orders.
+  Purchases/transfers of a bundle move its components; stock
+  adjustments reject bundle variants (adjust components instead).
 - Excel operations added documented deviations from the 52-table design
   (`orders.cash_remitted_at`, loyalty points columns, purchase
   batch/discount/cash-returned columns, `money_bag_transactions` table);

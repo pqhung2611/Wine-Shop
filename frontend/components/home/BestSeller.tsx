@@ -7,17 +7,21 @@ import { activeVariants, formatVND, productSlug, type Product, type ProductVaria
 import { SIZE_NOTES } from "@/lib/productImages";
 import ProductVisual from "@/components/common/ProductVisual";
 
-const SIZES = [20, 200, 700, 1000];
-
 export default function BestSeller({ mainProduct, comboProducts, loading, onBuy }: {
   mainProduct: Product | null;
   comboProducts: Product[];
   loading: boolean;
   onBuy: (product: Product, variant: ProductVariant, quantity: number) => void;
 }) {
-  const variants = activeVariants(mainProduct);
-  const offers = SIZES.map((size) => variants.find((v) => v.volume_ml === size)).filter(Boolean) as ProductVariant[];
-  const shown = offers.length ? offers : variants.slice(0, 4);
+  // Every active variant from the DB, sorted by volume (a new 2000ml
+  // added in admin shows up here without a code change).
+  const shown = activeVariants(mainProduct);
+  const gridCls =
+    shown.length >= 5
+      ? "sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5"
+      : shown.length === 3
+        ? "sm:grid-cols-2 lg:grid-cols-3"
+        : "sm:grid-cols-2 xl:grid-cols-4";
 
   return (
     <section id="best-seller" className="relative scroll-mt-20 overflow-hidden bg-[#020a05]">
@@ -26,7 +30,7 @@ export default function BestSeller({ mainProduct, comboProducts, loading, onBuy 
         <Reveal className="text-center">
           <p className="text-[11px] font-semibold tracking-[0.42em] text-orange-400 uppercase">Best Seller</p>
           <h2 className="mt-4 text-4xl font-extrabold tracking-tight text-white uppercase sm:text-5xl">Chọn chai của bạn</h2>
-          <p className="mx-auto mt-4 max-w-xl font-light text-emerald-50/65">Jagermeister đủ 4 dung tích — để tủ đông, uống lạnh -18°C.</p>
+          <p className="mx-auto mt-4 max-w-xl font-light text-emerald-50/65">Jagermeister{shown.length > 0 ? ` ${shown.length} dung tích đang bán` : ""} — chọn chai phù hợp, để tủ đông, uống lạnh -18°C.</p>
         </Reveal>
 
         {loading ? (
@@ -35,7 +39,7 @@ export default function BestSeller({ mainProduct, comboProducts, loading, onBuy 
           <p className="mx-auto mt-10 max-w-md rounded-3xl border border-dashed border-white/15 py-12 text-center text-emerald-50/60">Sản phẩm đang được cập nhật. Vui lòng quay lại sau.</p>
         ) : (
           <>
-            <div className="mt-14 grid gap-6 sm:grid-cols-2 xl:grid-cols-4">
+            <div className={`mt-14 grid gap-6 ${gridCls}`}>
               {shown.map((variant, i) => {
                 const size = variant.volume_ml ?? 0;
                 const featured = size === 1000;

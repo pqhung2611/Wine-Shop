@@ -1,305 +1,295 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
-import { Wallet } from "lucide-react";
-import { apiFetch, formatVND } from "@/lib/api";
-import {
-  inventoryCost,
-  inventoryQty,
-  inventorySalePrice,
-  orderFlags,
-  perPersonMoney,
-  qtyByMonthProduct,
-  revenueByYear,
-  textOf,
-  type Row,
-  type StaffMember,
-} from "@/lib/adminOps";
+/**
+ * Reports & Money Bag from server report endpoints (no whole-table loads):
+ *   GET /admin/reports/staff-money/       per-person cash/purchases/profit + money_bag
+ *   GET /admin/reports/inventory-value/   totals {quantity,cost_value,expected_revenue,expected_profit}
+ *   GET /admin/reports/quantity-by-month/ rows for the current year
+ *   GET /admin/reports/revenue-by-year/   rows {year,revenue,purchases_total,profit}
+ *   GET /admin/reports/money-bag/         {capital,withdrawals,fund_received,balance}
+ */
 
-const cardCls = "rounded-3xl border border-emerald-400/15 bg-[#0b1f13] p-5";
-const headCls =
-  "border-b border-emerald-400/15 text-xs tracking-widest text-orange-400 uppercase";
+import { useEffect, useState } from "react";
+import { RefreshCw, Wallet } from "lucide-react";
+import { apiFetch, formatVND, toNumber, unwrapEnvelope } from "@/lib/api";
+import { pick, textOf, type Row } from "@/lib/adminOps";
+import { EmptyRow, LoadingRow, Notice, errorText, ghostBtnCls, is401 } from "./adminUi";
+import { tableWrapCls, tdCls, thCls } from "./listUi";
+
+function asRow(value: unknown): Row {
+  return value && typeof value === "object" && !Array.isArray(value)
+    ? (value as Row)
+    : {};
+}
+
+function asRows(value: unknown): Row[] {
+  return Array.isArray(value) ? (value as Row[]) : [];
+}
+
+type ReportData = {
+  staff: Row[];
+  moneyBag: Row;
+  inventoryTotals: Row;
+  quantityRows: Row[];
+  quantityYear: string;
+  yearRows: Row[];
+};
 
 export default function ReportsExtra({
-  staff,
-  orders,
-  inventory,
-  purchases,
+  onUnauthorized,
+  refreshNonce,
 }: {
-  staff: StaffMember[];
-  orders: Row[];
-  inventory: Row[];
-  purchases: Row[] | null;
+  onUnauthorized: () => void;
+  refreshNonce: number;
 }) {
-  const [apiMoneyBag, setApiMoneyBag] = useState<Row | null>(null);
+  const [data, setData] = useState<ReportData | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [localNonce, setLocalNonce] = useState(0);
 
-  // Optional backend Money Bag report; silently absent when not implemented.
   useEffect(() => {
     let cancelled = false;
-    const candidates = [
-      "/admin/reports/money-bag/",
-      "/admin/reports/money_bag/",
-      "/admin/money-bag/",
-    ];
     (async () => {
-      for (const path of candidates) {
-        try {
-          const data = await apiFetch<Row>(path);
-          if (!cancelled && data && typeof data === "object" && !Array.isArray(data)) {
-            setApiMoneyBag(data);
-          }
-          return;
-        } catch {
-          /* try next candidate / fall back to derived numbers */
-        }
+      const [staffRes, inventoryRes, quantityRes, yearRes, moneyBagRes] =
+        await Promise.allSettled([
+          apiFetch<unknown>("/admin/reports/staff-money/"),
+          apiFetch<unknown>("/admin/reports/inventory-value/"),
+          apiFetch<unknown>("/admin/reports/quantity-by-month/"),
+          apiFetch<unknown>("/admin/reports/revenue-by-year/"),
+          apiFetch<unknown>("/admin/reports/money-bag/"),
+        ]);
+      if (cancelled) return;
+      const results = [staffRes, inventoryRes, quantityRes, yearRes, moneyBagRes];
+      if (results.some((r) => r.status === "rejected" && is401(r.reason))) {
+        return onUnauthorized();
       }
+      const value = (r: PromiseSettledResult<unknown>): Row =>
+        r.status === "fulfilled" ? asRow(unwrapEnvelope(r.value)) : {};
+      const staffMoney = value(staffRes);
+      const quantity = value(quantityRes);
+      const problems = results
+        .filter((r): r is PromiseRejectedResult => r.status === "rejected")
+        .map((r) => errorText(r.reason, "lỗi máy chủ"));
+      setData({
+        staff: asRows(staffMoney.staff),
+        moneyBag:
+          moneyBagRes.status === "fulfilled"
+            ? value(moneyBagRes)
+            : asRow(staffMoney.money_bag),
+        inventoryTotals: asRow(value(inventoryRes).totals),
+        quantityRows: asRows(quantity.rows),
+        quantityYear: textOf(quantity.year),
+        yearRows: asRows(value(yearRes).rows),
+      });
+      setError(problems.length ? `Một phần báo cáo chưa tải được: ${problems.join(" · ")}` : null);
+      setLoading(false);
     })();
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [onUnauthorized, refreshNonce, localNonce]);
 
-  const people = useMemo(
-    () => perPersonMoney(staff, orders, purchases),
-    [staff, orders, purchases],
-  );
-  const moneyBag = useMemo(
-    () => ({
-      cashHeld: people.reduce((s, p) => s + p.cashHeld, 0),
-      fundTransferred: people.reduce((s, p) => s + p.fundTransferred, 0),
-      confirmed: orders.filter((o) => orderFlags(o).confirmed).length,
-      delivered: orders.filter((o) => orderFlags(o).delivered).length,
-    }),
-    [people, orders],
-  );
+  if (loading && !data) return <LoadingRow label="Đang tải báo cáo…" />;
 
-  const expected = useMemo(() => {
-    let qty = 0;
-    let revenue = 0;
-    let profit = 0;
-    let costValue = 0;
-    let pricedRows = 0;
-    let profitRows = 0;
-    for (const r of inventory) {
-      const q = inventoryQty(r);
-      qty += q;
-      const price = inventorySalePrice(r);
-      const cost = inventoryCost(r);
-      if (price !== null) {
-        pricedRows += 1;
-        revenue += q * price;
-        if (cost !== null) {
-          profitRows += 1;
-          profit += q * (price - cost);
-          costValue += q * cost;
-        }
-      }
-    }
-    return { qty, revenue, profit, costValue, pricedRows, profitRows, rows: inventory.length };
-  }, [inventory]);
-
-  const qtyRows = useMemo(() => qtyByMonthProduct(orders).slice(0, 30), [orders]);
-  const yearRows = useMemo(() => revenueByYear(orders), [orders]);
+  const totals = data?.inventoryTotals ?? {};
+  const moneyBag = data?.moneyBag ?? {};
+  const inventoryCards = [
+    { label: "Tổng tồn", value: `${toNumber(totals.quantity).toLocaleString("vi-VN")} SP` },
+    { label: "Giá trị vốn tồn", value: formatVND(totals.cost_value ?? 0) },
+    { label: "Doanh thu dự kiến từ tồn", value: formatVND(totals.expected_revenue ?? 0) },
+    { label: "Lời dự kiến từ tồn", value: formatVND(totals.expected_profit ?? 0) },
+  ];
+  const moneyBagCards = [
+    { label: "Vốn Money Bag", value: formatVND(moneyBag.capital ?? 0) },
+    { label: "Quỹ đã chuyển về", value: formatVND(moneyBag.fund_received ?? 0) },
+    { label: "Đã rút", value: formatVND(moneyBag.withdrawals ?? 0) },
+    { label: "Số dư Money Bag", value: formatVND(moneyBag.balance ?? 0) },
+  ];
 
   return (
-    <div className="mt-10 space-y-10">
-      <section aria-label="Money Bag">
-        <h3 className="flex items-center gap-2.5 text-2xl font-black tracking-tight text-white uppercase italic">
-          <Wallet className="size-6 text-orange-500" aria-hidden /> Money Bag
+    <div>
+      <div className="flex flex-wrap items-center gap-3">
+        <h3 className="flex flex-1 items-center gap-2.5 text-2xl font-black tracking-tight text-white uppercase italic">
+          <Wallet className="size-6 text-orange-500" aria-hidden /> Tiền theo người &amp; Money Bag
         </h3>
-        <p className="mt-1.5 text-sm text-emerald-100/60">
-          {apiMoneyBag
-            ? "Số liệu Money Bag từ backend, kèm số tính từ đơn hàng hiện có bên dưới."
-            : "Tính từ đơn hàng hiện có: tiền người giữ tiền đang cầm (đã chốt/giao, chưa chuyển quỹ) và tiền đã chuyển quỹ."}
-        </p>
-        {apiMoneyBag && (
-          <div className="mt-4 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-            {Object.entries(apiMoneyBag)
-              .filter(([, v]) => typeof v === "number" || typeof v === "string")
-              .slice(0, 8)
-              .map(([k, v]) => (
-                <div key={k} className={cardCls}>
-                  <p className="text-xs font-semibold tracking-widest text-orange-400 uppercase">
-                    {k.replaceAll("_", " ")}
-                  </p>
-                  <p className="mt-2 text-2xl font-black text-white">
-                    {typeof v === "number" ? formatVND(v) : textOf(v)}
-                  </p>
-                </div>
-              ))}
-          </div>
-        )}
-        <div className="mt-4 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-          {[
-            { label: "Tiền đang giữ (chưa chuyển quỹ)", value: formatVND(moneyBag.cashHeld) },
-            { label: "Đã chuyển quỹ", value: formatVND(moneyBag.fundTransferred) },
-            { label: "Đơn đã chốt", value: moneyBag.confirmed.toLocaleString("vi-VN") },
-            { label: "Đơn đã giao", value: moneyBag.delivered.toLocaleString("vi-VN") },
-          ].map((c) => (
-            <div key={c.label} className={cardCls}>
-              <p className="text-xs font-semibold tracking-widest text-orange-400 uppercase">
-                {c.label}
-              </p>
-              <p className="mt-2 text-2xl font-black text-white">{c.value}</p>
-            </div>
-          ))}
-        </div>
-      </section>
+        <button
+          type="button"
+          onClick={() => {
+            setLoading(true);
+            setLocalNonce((n) => n + 1);
+          }}
+          className={ghostBtnCls}
+        >
+          <RefreshCw className="size-4" aria-hidden /> Làm mới báo cáo
+        </button>
+      </div>
+      <p className="mt-1 text-sm text-emerald-100/60">
+        Số liệu tính trên máy chủ theo từng nhân viên — không tải toàn bộ đơn/tồn về trình duyệt.
+      </p>
 
-      <section aria-label="Tiền theo từng người">
-        <h3 className="text-2xl font-black tracking-tight text-white uppercase italic">
-          Tiền theo từng người
-        </h3>
-        <div className="mt-4 overflow-x-auto rounded-3xl border border-emerald-400/15 bg-[#0b1f13]">
-          <table className="w-full min-w-[820px] text-left text-sm">
+      {error && (
+        <div className="mt-4">
+          <Notice kind="error">{error}</Notice>
+        </div>
+      )}
+
+      <div className="mt-6 grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+        {moneyBagCards.map((c) => (
+          <div key={c.label} className="rounded-3xl border border-orange-500/30 bg-orange-500/[0.07] p-5">
+            <p className="text-xs font-semibold tracking-widest text-orange-400 uppercase">{c.label}</p>
+            <p className="mt-2 truncate text-2xl font-black text-white" title={c.value}>{c.value}</p>
+          </div>
+        ))}
+      </div>
+
+      <h4 className="mt-8 text-lg font-bold text-orange-50">Tiền theo từng người</h4>
+      {!data || data.staff.length === 0 ? (
+        <div className="mt-4">
+          <EmptyRow label="Chưa có dữ liệu tiền theo người từ máy chủ." />
+        </div>
+      ) : (
+        <div className={`${tableWrapCls} mt-4`}>
+          <table className="w-full min-w-[980px] text-left text-sm">
             <thead>
-              <tr className={headCls}>
-                <th className="px-5 py-4 font-semibold">Nhân viên</th>
-                <th className="px-5 py-4 text-right font-semibold">Tiền đang giữ</th>
-                <th className="px-5 py-4 text-right font-semibold">Đã chuyển quỹ</th>
-                <th className="px-5 py-4 text-right font-semibold">Tiền nhập hàng</th>
-                <th className="px-5 py-4 text-right font-semibold">Lợi nhuận</th>
-                <th className="px-5 py-4 text-right font-semibold">Đơn giữ tiền</th>
-                <th className="px-5 py-4 text-right font-semibold">Đơn đã giao</th>
+              <tr className="border-b border-emerald-400/15 text-xs tracking-widest text-orange-400 uppercase">
+                <th className={thCls}>Nhân viên</th>
+                <th className={`${thCls} text-right`}>Đơn bán / Đã giao</th>
+                <th className={`${thCls} text-right`}>Tiền đang giữ</th>
+                <th className={`${thCls} text-right`}>Đã chuyển quỹ</th>
+                <th className={`${thCls} text-right`}>Tiền nhập hàng</th>
+                <th className={`${thCls} text-right`}>Doanh thu bán</th>
+                <th className={`${thCls} text-right`}>Lời gộp ước tính</th>
               </tr>
             </thead>
             <tbody>
-              {people.map((p) => (
-                <tr key={p.name} className="border-b border-white/5 last:border-0">
-                  <td className="px-5 py-4 font-bold text-emerald-50">{p.name}</td>
-                  <td className="px-5 py-4 text-right font-bold text-orange-300">
-                    {formatVND(p.cashHeld)}
+              {data.staff.map((r) => (
+                <tr key={textOf(pick(r, ["staff_id", "staff_code", "full_name"]))} className="border-b border-white/5 last:border-0">
+                  <td className={`${tdCls} font-semibold text-emerald-50`}>
+                    {textOf(pick(r, ["full_name", "name"]))}
                   </td>
-                  <td className="px-5 py-4 text-right text-emerald-100/80">
-                    {formatVND(p.fundTransferred)}
+                  <td className={`${tdCls} text-right text-emerald-100/75`}>
+                    {toNumber(r.orders_count).toLocaleString("vi-VN")} /{" "}
+                    {toNumber(r.delivered_count).toLocaleString("vi-VN")}
                   </td>
-                  <td className="px-5 py-4 text-right text-emerald-100/80">
-                    {p.purchases === null ? "—" : formatVND(p.purchases)}
+                  <td className={`${tdCls} text-right font-bold whitespace-nowrap text-orange-200`}>
+                    {formatVND(r.cash_held ?? 0)}
+                    <span className="block text-xs font-normal text-emerald-100/55">
+                      {toNumber(r.cash_held_orders_count).toLocaleString("vi-VN")} đơn
+                    </span>
                   </td>
-                  <td className="px-5 py-4 text-right text-emerald-100/80">
-                    {p.profit === null ? "—" : formatVND(p.profit)}
+                  <td className={`${tdCls} text-right whitespace-nowrap text-emerald-100/80`}>
+                    {formatVND(r.cash_remitted ?? 0)}
                   </td>
-                  <td className="px-5 py-4 text-right text-emerald-100/80">{p.ordersHeld}</td>
-                  <td className="px-5 py-4 text-right text-emerald-100/80">{p.ordersDelivered}</td>
+                  <td className={`${tdCls} text-right whitespace-nowrap text-emerald-100/80`}>
+                    {formatVND(r.purchases_total ?? 0)}
+                  </td>
+                  <td className={`${tdCls} text-right whitespace-nowrap text-emerald-100/80`}>
+                    {formatVND(r.sales_revenue ?? 0)}
+                  </td>
+                  <td className={`${tdCls} text-right font-bold whitespace-nowrap text-emerald-300`}>
+                    {formatVND(r.estimated_gross_profit ?? 0)}
+                  </td>
                 </tr>
               ))}
             </tbody>
           </table>
         </div>
-        <p className="mt-2 text-xs text-emerald-100/45">
-          “—” nghĩa là API chưa cung cấp dữ liệu đó (phiếu nhập / lợi nhuận theo đơn), không phải 0.
-        </p>
-      </section>
+      )}
 
-      <section aria-label="Doanh thu và lợi nhuận tồn kho dự kiến">
-        <h3 className="text-2xl font-black tracking-tight text-white uppercase italic">
-          Tồn kho dự kiến bán hết
-        </h3>
-        <div className="mt-4 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-          {[
-            { label: "Tổng tồn (chai/sản phẩm)", value: expected.qty.toLocaleString("vi-VN") },
-            {
-              label: "Doanh thu dự kiến",
-              value: expected.pricedRows ? formatVND(expected.revenue) : "—",
-            },
-            {
-              label: "Lợi nhuận dự kiến",
-              value: expected.profitRows ? formatVND(expected.profit) : "—",
-            },
-            {
-              label: "Giá trị vốn tồn",
-              value: expected.profitRows ? formatVND(expected.costValue) : "—",
-            },
-          ].map((c) => (
-            <div key={c.label} className={cardCls}>
-              <p className="text-xs font-semibold tracking-widest text-orange-400 uppercase">
-                {c.label}
-              </p>
-              <p className="mt-2 text-2xl font-black text-white">{c.value}</p>
+      <h4 className="mt-8 text-lg font-bold text-orange-50">Giá trị tồn kho</h4>
+      <div className="mt-4 grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+        {inventoryCards.map((c) => (
+          <div key={c.label} className="rounded-3xl border border-emerald-400/15 bg-[#0b1f13] p-5">
+            <p className="text-xs font-semibold tracking-widest text-orange-400 uppercase">{c.label}</p>
+            <p className="mt-2 truncate text-2xl font-black text-white" title={c.value}>{c.value}</p>
+          </div>
+        ))}
+      </div>
+
+      <div className="mt-8 grid gap-6 xl:grid-cols-2">
+        <div>
+          <h4 className="text-lg font-bold text-orange-50">
+            Số lượng bán theo tháng{data?.quantityYear && data.quantityYear !== "—" ? ` (${data.quantityYear})` : ""}
+          </h4>
+          {!data || data.quantityRows.length === 0 ? (
+            <div className="mt-4">
+              <EmptyRow label="Chưa có dữ liệu bán theo tháng." />
             </div>
-          ))}
+          ) : (
+            <div className={`${tableWrapCls} mt-4 max-h-96 overflow-y-auto`}>
+              <table className="w-full min-w-[520px] text-left text-sm">
+                <thead>
+                  <tr className="border-b border-emerald-400/15 text-xs tracking-widest text-orange-400 uppercase">
+                    <th className={thCls}>Tháng</th>
+                    <th className={thCls}>Sản phẩm</th>
+                    <th className={`${thCls} text-right`}>Số lượng</th>
+                    <th className={`${thCls} text-right`}>Doanh thu</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {data.quantityRows.map((r, i) => (
+                    <tr key={`${textOf(r.month)}-${textOf(r.product_variant_id)}-${i}`} className="border-b border-white/5 last:border-0">
+                      <td className={`${tdCls} whitespace-nowrap text-emerald-100/75`}>
+                        Tháng {textOf(r.month)}
+                      </td>
+                      <td className={`${tdCls} text-emerald-50`}>
+                        {textOf(pick(r, ["product_name", "sku"]))}
+                      </td>
+                      <td className={`${tdCls} text-right font-bold text-orange-200`}>
+                        {toNumber(r.quantity_sold).toLocaleString("vi-VN")}
+                      </td>
+                      <td className={`${tdCls} text-right whitespace-nowrap text-emerald-100/80`}>
+                        {formatVND(r.revenue ?? 0)}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
         </div>
-        <p className="mt-2 text-xs text-emerald-100/45">
-          Tính từ {expected.pricedRows}/{expected.rows} dòng tồn có giá bán
-          {expected.profitRows
-            ? `, ${expected.profitRows} dòng có cả giá vốn`
-            : " (chưa có giá vốn nên chưa tính lợi nhuận)"}
-          .
-        </p>
-      </section>
 
-      <div className="grid gap-10 lg:grid-cols-2">
-        <section aria-label="Số lượng bán theo tháng và sản phẩm">
-          <h3 className="text-2xl font-black tracking-tight text-white uppercase italic">
-            SL bán theo tháng / sản phẩm
-          </h3>
-          <div className="mt-4 overflow-x-auto rounded-3xl border border-emerald-400/15 bg-[#0b1f13]">
-            <table className="w-full min-w-[420px] text-left text-sm">
-              <thead>
-                <tr className={headCls}>
-                  <th className="px-5 py-4 font-semibold">Tháng</th>
-                  <th className="px-5 py-4 font-semibold">Sản phẩm</th>
-                  <th className="px-5 py-4 text-right font-semibold">Số lượng</th>
-                </tr>
-              </thead>
-              <tbody>
-                {qtyRows.length === 0 ? (
-                  <tr>
-                    <td colSpan={3} className="px-5 py-10 text-center text-emerald-100/55">
-                      Chưa có chi tiết sản phẩm trong đơn đã chốt/giao.
-                    </td>
+        <div>
+          <h4 className="text-lg font-bold text-orange-50">Doanh thu theo năm</h4>
+          {!data || data.yearRows.length === 0 ? (
+            <div className="mt-4">
+              <EmptyRow label="Chưa có dữ liệu doanh thu theo năm." />
+            </div>
+          ) : (
+            <div className={`${tableWrapCls} mt-4`}>
+              <table className="w-full min-w-[520px] text-left text-sm">
+                <thead>
+                  <tr className="border-b border-emerald-400/15 text-xs tracking-widest text-orange-400 uppercase">
+                    <th className={thCls}>Năm</th>
+                    <th className={`${thCls} text-right`}>Đơn</th>
+                    <th className={`${thCls} text-right`}>Doanh thu</th>
+                    <th className={`${thCls} text-right`}>Nhập hàng</th>
+                    <th className={`${thCls} text-right`}>Tiền lời</th>
                   </tr>
-                ) : (
-                  qtyRows.map((r) => (
-                    <tr key={`${r.month}-${r.product}`} className="border-b border-white/5 last:border-0">
-                      <td className="px-5 py-3.5 text-emerald-100/80">{r.month}</td>
-                      <td className="px-5 py-3.5 text-emerald-50">{r.product}</td>
-                      <td className="px-5 py-3.5 text-right font-bold text-orange-300">
-                        {r.qty.toLocaleString("vi-VN")}
+                </thead>
+                <tbody>
+                  {data.yearRows.map((r) => (
+                    <tr key={textOf(r.year)} className="border-b border-white/5 last:border-0">
+                      <td className={`${tdCls} font-semibold text-emerald-50`}>{textOf(r.year)}</td>
+                      <td className={`${tdCls} text-right text-emerald-100/75`}>
+                        {toNumber(r.orders_count).toLocaleString("vi-VN")}
+                      </td>
+                      <td className={`${tdCls} text-right whitespace-nowrap text-emerald-100/80`}>
+                        {formatVND(r.revenue ?? 0)}
+                      </td>
+                      <td className={`${tdCls} text-right whitespace-nowrap text-emerald-100/80`}>
+                        {formatVND(r.purchases_total ?? 0)}
+                      </td>
+                      <td className={`${tdCls} text-right font-bold whitespace-nowrap text-emerald-300`}>
+                        {formatVND(r.profit ?? 0)}
                       </td>
                     </tr>
-                  ))
-                )}
-              </tbody>
-            </table>
-          </div>
-        </section>
-
-        <section aria-label="Doanh thu theo năm">
-          <h3 className="text-2xl font-black tracking-tight text-white uppercase italic">
-            Doanh thu theo năm
-          </h3>
-          <div className="mt-4 overflow-x-auto rounded-3xl border border-emerald-400/15 bg-[#0b1f13]">
-            <table className="w-full min-w-[360px] text-left text-sm">
-              <thead>
-                <tr className={headCls}>
-                  <th className="px-5 py-4 font-semibold">Năm</th>
-                  <th className="px-5 py-4 text-right font-semibold">Số đơn chốt/giao</th>
-                  <th className="px-5 py-4 text-right font-semibold">Doanh thu</th>
-                </tr>
-              </thead>
-              <tbody>
-                {yearRows.length === 0 ? (
-                  <tr>
-                    <td colSpan={3} className="px-5 py-10 text-center text-emerald-100/55">
-                      Chưa có đơn đã chốt/giao.
-                    </td>
-                  </tr>
-                ) : (
-                  yearRows.map((r) => (
-                    <tr key={r.year} className="border-b border-white/5 last:border-0">
-                      <td className="px-5 py-3.5 font-bold text-emerald-50">{r.year}</td>
-                      <td className="px-5 py-3.5 text-right text-emerald-100/80">{r.orders}</td>
-                      <td className="px-5 py-3.5 text-right font-bold text-orange-300">
-                        {formatVND(r.revenue)}
-                      </td>
-                    </tr>
-                  ))
-                )}
-              </tbody>
-            </table>
-          </div>
-        </section>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
       </div>
     </div>
   );

@@ -22,14 +22,16 @@ import WhyChoose from "@/components/home/WhyChoose";
 import Footer from "@/components/layout/Footer";
 import Header from "@/components/layout/Header";
 import CartDrawer from "@/components/shop/CartDrawer";
+import { CircleAlert, RefreshCw } from "lucide-react";
 import {
   apiFetch,
   asList,
   findMainProduct,
   isComboProduct,
+  isGiftBoxProduct,
   nameOf,
-  SAMPLE_PRODUCTS,
   toNumber,
+  unwrapEnvelope,
   type CartItem,
   type Product,
   type ProductVariant,
@@ -40,7 +42,6 @@ const CART_KEY = "hole-cart-v1";
 export default function Home() {
   const [products, setProducts] = useState<Product[]>([]);
   const [loading, setLoading] = useState(true);
-  const [isFallback, setIsFallback] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [query, setQuery] = useState("");
   const [category, setCategory] = useState("");
@@ -95,14 +96,16 @@ export default function Home() {
 
   const fetchProducts = useCallback(async () => {
     try {
-      const data = await apiFetch<unknown>("/products/");
+      const data = unwrapEnvelope(await apiFetch<unknown>("/products/?page_size=100"));
       const list = asList<Product>(data).filter((p) => p && p.name);
-      if (list.length === 0) throw new Error("Danh sách sản phẩm đang trống");
-      return { products: list, isFallback: false, error: null as string | null };
+      if (list.length === 0)
+        throw new Error("Danh sách sản phẩm từ máy chủ đang trống.");
+      return { products: list, error: null as string | null };
     } catch (err) {
+      // No sample-menu fallback: showing stale prices as if live caused
+      // real confusion. Surface the error with a retry instead.
       return {
-        products: SAMPLE_PRODUCTS,
-        isFallback: true,
+        products: [] as Product[],
         error: err instanceof Error ? err.message : "Không tải được sản phẩm",
       };
     }
@@ -111,7 +114,6 @@ export default function Home() {
   const applyProducts = useCallback(
     (r: Awaited<ReturnType<typeof fetchProducts>>) => {
       setProducts(r.products);
-      setIsFallback(r.isFallback);
       setError(r.error);
       setLoading(false);
     },
@@ -157,7 +159,7 @@ export default function Home() {
   );
 
   const giftBoxProducts = useMemo(
-    () => secondaryProducts.filter((p) => /gift box/i.test(nameOf(p.category)) || /^gift box/i.test(p.name)),
+    () => secondaryProducts.filter((p) => isGiftBoxProduct(p)),
     [secondaryProducts],
   );
   const otherProducts = useMemo(
@@ -214,6 +216,28 @@ export default function Home() {
     <div className="min-h-screen bg-black text-emerald-50">
       <AgeGate />
       <Header cartCount={cartCount} onCartOpen={() => setCartOpen(true)} />
+      {error && !loading && (
+        <div role="alert" className="border-b border-orange-400/30 bg-orange-500/10">
+          <div className="mx-auto flex max-w-7xl flex-wrap items-center gap-3 px-4 py-3.5 text-sm text-orange-100 sm:px-6 lg:px-8">
+            <CircleAlert className="size-5 shrink-0 text-orange-300" aria-hidden />
+            <p className="min-w-0 flex-1">
+              <strong>Không tải được sản phẩm từ máy chủ.</strong> {error} Giá và
+              đặt hàng online tạm ẩn để tránh hiển thị sai — bạn thử lại hoặc
+              liên hệ shop qua Facebook/Zalo để đặt trực tiếp.
+            </p>
+            <button
+              type="button"
+              onClick={() => {
+                setLoading(true);
+                void fetchProducts().then(applyProducts);
+              }}
+              className="btn-secondary btn-compact min-w-36 shrink-0"
+            >
+              <RefreshCw className="size-4" aria-hidden /> Thử lại
+            </button>
+          </div>
+        </div>
+      )}
       <main>
         <Hero mainProduct={mainProduct} />
         <TrustStrip />
@@ -232,7 +256,6 @@ export default function Home() {
           subtitle="Hộp quà Jagermeister kèm phụ kiện — sẵn sàng để tặng, không cần gói thêm."
           products={giftBoxProducts}
           loading={loading}
-          isFallback={false}
           error={null}
           query=""
           onQueryChange={() => {}}
@@ -256,7 +279,6 @@ export default function Home() {
           subtitle="Các dòng spirits chọn lọc khác tại HoLe — số lượng có hạn."
           products={visible}
           loading={loading}
-          isFallback={isFallback}
           error={error}
           query={query}
           onQueryChange={setQuery}

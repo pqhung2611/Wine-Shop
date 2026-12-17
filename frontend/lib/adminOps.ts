@@ -130,6 +130,7 @@ const FLAG_KEYS = {
   confirmed: ["is_confirmed", "confirmed", "is_chot_don", "chot_don"],
   delivered: ["is_delivered", "delivered", "is_da_giao", "da_giao"],
   fundTransferred: [
+    "is_cash_remitted",
     "is_fund_transferred",
     "fund_transferred",
     "is_da_chuyen_quy",
@@ -142,9 +143,9 @@ export function orderStatusCode(row: Row): string {
   const v = pick(row, ["order_status_code", "status_code", "order_status", "status"]);
   if (v && typeof v === "object") {
     const o = v as Row;
-    return String(o.code ?? o.name ?? "").toLowerCase();
+    return String(o.code ?? o.name ?? "").toUpperCase();
   }
-  return v ? String(v).toLowerCase() : "";
+  return v ? String(v).toUpperCase() : "";
 }
 
 export function orderFlags(row: Row): OrderFlags {
@@ -158,10 +159,10 @@ export function orderFlags(row: Row): OrderFlags {
   const delivered = bool(FLAG_KEYS.delivered);
   const fund = bool(FLAG_KEYS.fundTransferred);
   const status = orderStatusCode(row);
-  const statusDelivered = ["delivered", "completed", "done", "da_giao"].includes(status);
+  const statusDelivered = ["DELIVERED", "COMPLETED"].includes(status);
   const statusConfirmed =
     statusDelivered ||
-    ["confirmed", "processing", "shipping", "chot_don", "da_chot"].includes(status);
+    ["CONFIRMED", "PREPARING", "SHIPPING"].includes(status);
   const hasBool = confirmed !== null || delivered !== null || fund !== null;
   return {
     confirmed: confirmed ?? statusConfirmed,
@@ -171,46 +172,34 @@ export function orderFlags(row: Row): OrderFlags {
   };
 }
 
-/** PATCH body for toggling one flag, mirroring the API's representation. */
+/** PATCH body for toggling one flag, using the backend contract:
+ * is_confirmed / is_delivered / is_cash_remitted booleans (status follows
+ * server-side), plus status_code kept in sync for the first two. */
 export function flagPatchBody(
   row: Row,
   flag: "confirmed" | "delivered" | "fundTransferred",
   value: boolean,
 ): Row {
-  const flags = orderFlags(row);
   const body: Row = {};
-  if (flag === "fundTransferred" || flags.source !== "status") {
-    const key =
-      flag === "confirmed"
-        ? "is_confirmed"
-        : flag === "delivered"
-          ? "is_delivered"
-          : "is_fund_transferred";
-    body[key] = value;
-    // Keep the status code roughly in sync when the API also exposes one.
-    if (flag !== "fundTransferred" && orderStatusCode(row)) {
-      body.order_status_code = !value
-        ? flag === "delivered"
-          ? "confirmed"
-          : "pending"
-        : flag === "delivered"
-          ? "delivered"
-          : "confirmed";
-    }
+  if (flag === "fundTransferred") {
+    body.is_cash_remitted = value;
     return body;
   }
-  body.order_status_code = !value
-    ? flag === "delivered"
-      ? "confirmed"
-      : "pending"
-    : flag === "delivered"
-      ? "delivered"
-      : "confirmed";
+  body[flag === "confirmed" ? "is_confirmed" : "is_delivered"] = value;
+  if (orderStatusCode(row)) {
+    body.status_code = !value
+      ? flag === "delivered"
+        ? "SHIPPING"
+        : "NEW"
+      : flag === "delivered"
+        ? "DELIVERED"
+        : "CONFIRMED";
+  }
   return body;
 }
 
 export function orderTotal(row: Row): number {
-  return toNumber(pick(row, ["total_amount", "grand_total", "total", "amount"]) ?? 0);
+  return toNumber(pick(row, ["order_total", "total_amount", "grand_total", "total", "amount"]) ?? 0);
 }
 
 export function cashHolderName(row: Row): string {

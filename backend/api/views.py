@@ -12,7 +12,7 @@ from decimal import Decimal
 from django.conf import settings
 from django.contrib.auth import authenticate, get_user_model, login, logout
 from django.db import connection, transaction
-from django.db.models import Count, F, Prefetch, Q, Sum
+from django.db.models import Count, F, Min, Prefetch, Q, Sum
 from django.db.models.functions import ExtractMonth, ExtractYear
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
@@ -23,7 +23,7 @@ from rest_framework.throttling import ScopedRateThrottle
 from drf_spectacular.utils import extend_schema
 from rest_framework.views import APIView
 
-from api import services
+from api import querying, services
 from api.serializers import (
     AdjustmentCreateSerializer,
     TransferSerializer,
@@ -50,6 +50,7 @@ from api.serializers import (
     UserSerializer,
 )
 from apps.catalog.models import Brand, Category, Product, ProductImage, ProductVariant
+from apps.combo.models import ComboItem
 from apps.customer.models import Customer
 from apps.inventory.models import AdjustmentReason, StockAdjustment, StockAdjustmentItem
 from apps.orders.models import Order, OrderItem, OrderSource, OrderStatus
@@ -78,6 +79,70 @@ def paginate(request, view, queryset, serializer_class):
     return ApiResponse.success(
         data=serializer_class(queryset, many=True,
                               context={"request": request}).data)
+
+
+def variant_prefetches():
+    """Prefetches serializers need: images, bundle components (+their
+    stock) and own stock rows — keeps product lists N+1-free."""
+    return [
+        Prefetch(
+            "images",
+            queryset=ProductImage.objects.filter(deleted_at__isnull=True)
+            .select_related("image_type")
+            .order_by("-is_thumbnail", "display_order", "id")),
+        Prefetch(
+            "combo_items",
+            queryset=ComboItem.objects.filter(deleted_at__isnull=True)
+            .select_related("component_variant",
+                            "component_variant__product")
+            .prefetch_related("component_variant__inventory_rows")
+            .order_by("display_order", "id")),
+        Prefetch("inventory_rows",
+                 queryset=WarehouseInventory.objects.all()),
+    ]
+
+
+def category_ids_with_children(value):
+    """Category ids matching slug/code/id plus all descendants, so
+    filtering by the parent 'jagermeister' includes combo/gift-box/..."""
+    query = Q(slug=value) | Q(code=value)
+    if str(value).isdigit():
+        query |= Q(pk=int(value))
+    matched = list(Category.objects.filter(
+        query, deleted_at__isnull=True).values_list("id", flat=True))
+    if not matched:
+        return []
+    ids = set(matched)
+    frontier = matched
+    while frontier:
+        children = list(Category.objects.filter(
+            parent_id__in=frontier, deleted_at__isnull=True)
+            .exclude(id__in=ids).values_list("id", flat=True))
+        ids.update(children)
+        frontier = children
+    return list(ids)
+
+
+def apply_category_filter(qs, request, field="category_id"):
+    value = querying.param(request, "category", "category_id",
+                           "category_slug", "category_code")
+    if value:
+        qs = qs.filter(**{f"{field}__in": category_ids_with_children(value)})
+    return qs
+
+
+def insufficient_stock_response(exc):
+    return ApiResponse.error(
+        message=str(exc),
+        errors={"items": str(exc),
+                "insufficient_stock": exc.details},
+        status_code=status.HTTP_400_BAD_REQUEST)
+
+
+def bundle_configuration_response(exc):
+    return ApiResponse.error(
+        message=str(exc), errors={"items": str(exc)},
+        status_code=status.HTTP_400_BAD_REQUEST)
 
 
 def points_for_subtotal(subtotal):
@@ -140,26 +205,30 @@ def public_products_queryset():
     active_variants = (
         ProductVariant.objects.filter(is_active=True, deleted_at__isnull=True)
         .filter(Q(status__isnull=True) | Q(status__code="ACTIVE"))
-        .select_related("unit", "status")
-        .prefetch_related(Prefetch(
-            "images",
-            queryset=ProductImage.objects.filter(deleted_at__isnull=True)
-            .select_related("image_type")
-            .order_by("-is_thumbnail", "display_order", "id"),
-        ))
+        .select_related("unit", "status", "product")
+        .prefetch_related(*variant_prefetches())
         .order_by("sort_order", "id")
     )
     return (
         Product.objects.filter(
             deleted_at__isnull=True, is_active=True,
-            status__code="ACTIVE",
             category__is_active=True, category__deleted_at__isnull=True,
             brand__is_active=True, brand__deleted_at__isnull=True,
         )
+        # status NULL = unspecified (admin-created rows) still sells;
+        # an explicit non-ACTIVE status (DRAFT/INACTIVE/...) hides it.
+        .filter(Q(status__isnull=True) | Q(status__code="ACTIVE"))
         .select_related("category", "brand", "origin_country", "status")
         .prefetch_related(Prefetch("variants", queryset=active_variants))
         .order_by("sort_order", "-is_featured", "name")
     )
+
+
+PRODUCT_SORTS = {
+    "sort_order": "sort_order", "name": "name", "created_at": "created_at",
+    "updated_at": "updated_at", "id": "id", "price": "_min_price",
+    "min_price": "_min_price",
+}
 
 
 class ProductListView(APIView):
@@ -169,20 +238,30 @@ class ProductListView(APIView):
     @extend_schema(operation_id="products_list", responses=ProductSerializer(many=True))
     def get(self, request):
         qs = public_products_queryset()
-        category = request.query_params.get("category")
-        brand = request.query_params.get("brand")
-        search = request.query_params.get("search") or request.query_params.get("q")
-        if category:
-            qs = qs.filter(Q(category__slug=category) | Q(category__code=category)
-                           | (Q(category_id=category) if category.isdigit() else Q()))
+        qs = apply_category_filter(qs, request)
+        brand = querying.param(request, "brand", "brand_id")
         if brand:
             qs = qs.filter(Q(brand__slug=brand) | Q(brand__code=brand)
                            | (Q(brand_id=brand) if brand.isdigit() else Q()))
+        search = querying.search_term(request)
         if search:
             qs = qs.filter(Q(name__icontains=search) | Q(code__icontains=search)
+                           | Q(slug__icontains=search)
                            | Q(variants__sku__icontains=search)).distinct()
-        if request.query_params.get("featured") in ("1", "true", "True"):
+        if querying.bool_param(request, "featured", "is_featured"):
             qs = qs.filter(is_featured=True)
+        is_bundle = querying.bool_param(request, "is_bundle", "bundle")
+        if is_bundle is not None:
+            qs = qs.filter(is_bundle=is_bundle)
+        sort = querying.param(request, "sort", "ordering", "order_by") or ""
+        if "price" in sort:
+            qs = qs.annotate(_min_price=Min(
+                "variants__sale_price",
+                filter=Q(variants__is_active=True,
+                         variants__deleted_at__isnull=True)))
+        qs = querying.apply_sort(
+            qs, request, PRODUCT_SORTS,
+            default=["sort_order", "-is_featured", "name", "id"])
         return paginate(request, self, qs, ProductSerializer)
 
 
@@ -193,7 +272,9 @@ class ProductDetailView(APIView):
     def get(self, request, slug):
         product = get_object_or_404(
             public_products_queryset().filter(Q(slug=slug) | Q(code=slug)))
-        return ApiResponse.success(data=ProductSerializer(product).data)
+        # Context matters: uploaded image URLs must be absolute.
+        return ApiResponse.success(data=ProductSerializer(
+            product, context={"request": request}).data)
 
 
 # ---------------------------------------------------------------------------
@@ -221,9 +302,16 @@ class PublicOrderCreateView(APIView):
             v.id: v for v in ProductVariant.objects.filter(
                 id__in=variant_ids, is_active=True, deleted_at__isnull=True,
                 product__deleted_at__isnull=True, product__is_active=True,
-                product__status__code="ACTIVE",
-            ).filter(Q(status__isnull=True) | Q(status__code="ACTIVE"))
+            ).filter(Q(product__status__isnull=True)
+                     | Q(product__status__code="ACTIVE"))
+            .filter(Q(status__isnull=True) | Q(status__code="ACTIVE"))
             .select_related("product")
+            .prefetch_related(Prefetch(
+                "combo_items",
+                queryset=ComboItem.objects.filter(deleted_at__isnull=True)
+                .select_related("component_variant",
+                                "component_variant__product")
+                .order_by("display_order", "id")))
         }
         missing = [vid for vid in variant_ids if vid not in variants]
         if missing:
@@ -232,81 +320,113 @@ class PublicOrderCreateView(APIView):
                 errors={"items": f"Unavailable product_variant_id(s): {missing}"},
                 status_code=status.HTTP_400_BAD_REQUEST)
 
-        with transaction.atomic():
-            customer = Customer.objects.filter(
-                phone=data["customer_phone"], deleted_at__isnull=True).first()
-            if customer is None:
-                customer = Customer.objects.create(
-                    customer_code=services.next_code(
-                        Customer, "customer_code", "CUS", width=7),
-                    full_name=data["customer_name"],
+        allocations = []
+        try:
+            with transaction.atomic():
+                customer = Customer.objects.filter(
                     phone=data["customer_phone"],
-                    email=data.get("customer_email") or None,
+                    deleted_at__isnull=True).first()
+                if customer is None:
+                    customer = Customer.objects.create(
+                        customer_code=services.next_code(
+                            Customer, "customer_code", "CUS", width=7),
+                        full_name=data["customer_name"],
+                        phone=data["customer_phone"],
+                        email=data.get("customer_email") or None,
+                    )
+                elif data.get("customer_email") and not customer.email:
+                    customer.email = data["customer_email"]
+                    customer.save(update_fields=["email", "updated_at"])
+
+                order_status = services.get_or_create_lookup(
+                    OrderStatus, "NEW", "Đơn mới")
+                order_source = services.get_or_create_lookup(
+                    OrderSource, "WEBSITE", "Website")
+
+                subtotal = Decimal("0")
+                lines = []
+                for item in data["items"]:
+                    variant = variants[item["resolved_variant_id"]]
+                    # Server-side price only; client-sent prices ignored.
+                    unit_price = services.money(variant.sale_price or 0)
+                    quantity = Decimal(item["quantity"])
+                    line_subtotal = services.money(unit_price * quantity)
+                    subtotal += line_subtotal
+                    lines.append((variant, quantity, unit_price,
+                                  line_subtotal,
+                                  points_for_subtotal(line_subtotal)))
+                subtotal = services.money(subtotal)
+
+                order = Order.objects.create(
+                    order_no=services.next_code(Order, "order_no", "SO"),
+                    customer=customer,
+                    order_status=order_status,
+                    order_source=order_source,
+                    customer_name=data["customer_name"],
+                    customer_phone=data["customer_phone"],
+                    shipping_receiver_name=data["shipping_receiver_name"],
+                    shipping_receiver_phone=data["shipping_receiver_phone"],
+                    shipping_address=data["shipping_address"],
+                    order_date=timezone.now(),
+                    product_subtotal=subtotal,
+                    discount_amount=Decimal("0"),
+                    product_total=subtotal,
+                    shipping_fee=Decimal("0"),
+                    order_total=subtotal,
+                    customer_note=data.get("customer_note") or None,
                 )
-            elif data.get("customer_email") and not customer.email:
-                customer.email = data["customer_email"]
-                customer.save(update_fields=["email", "updated_at"])
-
-            order_status = services.get_or_create_lookup(
-                OrderStatus, "NEW", "Đơn mới")
-            order_source = services.get_or_create_lookup(
-                OrderSource, "WEBSITE", "Website")
-
-            subtotal = Decimal("0")
-            lines = []
-            for item in data["items"]:
-                variant = variants[item["resolved_variant_id"]]
-                # Server-side price only; client-sent prices are ignored.
-                unit_price = services.money(variant.sale_price or 0)
-                quantity = Decimal(item["quantity"])
-                line_subtotal = services.money(unit_price * quantity)
-                subtotal += line_subtotal
-                lines.append((variant, quantity, unit_price, line_subtotal,
-                              points_for_subtotal(line_subtotal)))
-            subtotal = services.money(subtotal)
-
-            order = Order.objects.create(
-                order_no=services.next_code(Order, "order_no", "SO"),
-                customer=customer,
-                order_status=order_status,
-                order_source=order_source,
-                customer_name=data["customer_name"],
-                customer_phone=data["customer_phone"],
-                shipping_receiver_name=data["shipping_receiver_name"],
-                shipping_receiver_phone=data["shipping_receiver_phone"],
-                shipping_address=data["shipping_address"],
-                order_date=timezone.now(),
-                product_subtotal=subtotal,
-                discount_amount=Decimal("0"),
-                product_total=subtotal,
-                shipping_fee=Decimal("0"),
-                order_total=subtotal,
-                customer_note=data.get("customer_note") or None,
-            )
-            OrderItem.objects.bulk_create([
-                OrderItem(
-                    order=order, product_variant=variant,
-                    sku_snapshot=variant.sku,
-                    product_name_snapshot=variant.product.name,
-                    quantity=quantity, unit_price=unit_price,
-                    discount_amount=Decimal("0"), subtotal=line_subtotal,
-                    points_earned=points,
-                ) for variant, quantity, unit_price, line_subtotal, points in lines
-            ])
-            points_earned = sum(line[4] for line in lines)
-            Customer.objects.filter(pk=customer.pk).update(
-                total_orders=(customer.total_orders or 0) + 1,
-                total_spent=services.money((customer.total_spent or 0) + subtotal),
-                loyalty_points=F("loyalty_points") + points_earned,
-                last_order_at=order.order_date,
-            )
-            customer.refresh_from_db()
+                OrderItem.objects.bulk_create([
+                    OrderItem(
+                        order=order, product_variant=variant,
+                        sku_snapshot=variant.sku,
+                        product_name_snapshot=variant.product.name,
+                        quantity=quantity, unit_price=unit_price,
+                        discount_amount=Decimal("0"), subtotal=line_subtotal,
+                        points_earned=points,
+                        # Bundle snapshot: components at order time.
+                        note=services.bundle_snapshot_note(variant, quantity),
+                    ) for variant, quantity, unit_price, line_subtotal, points
+                    in lines
+                ])
+                # Deduct stock: bundle lines expand to components,
+                # normal lines deduct themselves. Single warehouse
+                # covering everything wins (default first), else the
+                # allocation splits; short total -> 400, whole order
+                # (incl. customer/points) rolls back.
+                requirements = services.expand_requirements(
+                    [(variant, quantity)
+                     for variant, quantity, *_ in lines])
+                allocations = services.deduct_stock(
+                    requirements=requirements, reference_type="ORDER",
+                    reference_id=order.id,
+                    note=f"Xuất kho đơn {order.order_no}")
+                if allocations:
+                    summary = "; ".join(
+                        f"{a['warehouse_name']} ({a['warehouse_code']}): "
+                        f"{a['sku']} x{a['quantity']:g}"
+                        for a in allocations)
+                    order.internal_note = f"Xuất kho: {summary}"
+                    order.save(update_fields=["internal_note", "updated_at"])
+                points_earned = sum(line[4] for line in lines)
+                Customer.objects.filter(pk=customer.pk).update(
+                    total_orders=(customer.total_orders or 0) + 1,
+                    total_spent=services.money(
+                        (customer.total_spent or 0) + subtotal),
+                    loyalty_points=F("loyalty_points") + points_earned,
+                    last_order_at=order.order_date,
+                )
+                customer.refresh_from_db()
+        except services.InsufficientStockError as exc:
+            return insufficient_stock_response(exc)
+        except services.BundleConfigurationError as exc:
+            return bundle_configuration_response(exc)
 
         services.send_order_notification(order)
         order = Order.objects.select_related(
             "order_status", "order_source").prefetch_related("items").get(pk=order.pk)
         data = OrderSerializer(order).data
         data["customer_loyalty_points"] = customer.loyalty_points
+        data["stock_allocations"] = services.public_allocations(allocations)
         return ApiResponse.success(
             data=data, message="Order created.",
             status_code=status.HTTP_201_CREATED)
@@ -409,6 +529,15 @@ class MeView(APIView):
 # ---------------------------------------------------------------------------
 # Staff admin
 # ---------------------------------------------------------------------------
+ORDER_SORTS = {
+    "order_date": "order_date", "created_at": "created_at",
+    "updated_at": "updated_at", "order_total": "order_total",
+    "total": "order_total", "order_no": "order_no",
+    "customer_name": "customer_name", "id": "id",
+    "delivery_date": "delivery_date",
+}
+
+
 class AdminOrderListView(APIView):
     serializer_class = OrderSerializer
     permission_classes = [IsStaff]
@@ -416,21 +545,57 @@ class AdminOrderListView(APIView):
     @extend_schema(operation_id="admin_orders_list", responses=OrderSerializer(many=True))
     def get(self, request):
         qs = (Order.objects.filter(deleted_at__isnull=True)
-              .select_related("order_status", "order_source", "customer")
+              .select_related("order_status", "order_source", "customer",
+                              "sale_staff", "delivery_staff",
+                              "cash_collector_staff")
               .prefetch_related("items"))
-        status_code = request.query_params.get("status") or \
-            request.query_params.get("status_code")
-        search = request.query_params.get("search") or request.query_params.get("q")
-        if status_code:
-            qs = qs.filter(order_status__code=status_code)
+        qs = querying.apply_status(qs, request, "order_status__code")
+        search = querying.search_term(request)
         if search:
-            qs = qs.filter(Q(order_no__icontains=search)
-                           | Q(customer_phone__icontains=search)
-                           | Q(customer_name__icontains=search))
-        batch = request.query_params.get("batch_code") \
-            or request.query_params.get("batch")
+            qs = qs.filter(
+                Q(order_no__icontains=search)
+                | Q(customer_phone__icontains=search)
+                | Q(customer_name__icontains=search)
+                | Q(shipping_receiver_name__icontains=search)
+                | Q(shipping_receiver_phone__icontains=search)
+                | Q(batch_code__icontains=search)
+                | Q(items__sku_snapshot__icontains=search)
+                | Q(items__product_name_snapshot__icontains=search))
+        qs = querying.apply_date_range(qs, request, "order_date")
+        qs = querying.apply_staff(
+            qs, request,
+            id_fields=["sale_staff_id", "delivery_staff_id",
+                       "cash_collector_staff_id"],
+            name_fields=["sale_staff__full_name",
+                         "delivery_staff__full_name",
+                         "cash_collector_staff__full_name"])
+        for param_name, field in (
+                ("sale_staff_id", "sale_staff_id"),
+                ("delivery_staff_id", "delivery_staff_id"),
+                ("cash_collector_staff_id", "cash_collector_staff_id"),
+                ("cash_holder_id", "cash_collector_staff_id")):
+            value = querying.int_param(request, param_name)
+            if value is not None:
+                qs = qs.filter(**{field: value})
+        qs = querying.apply_product(
+            qs, request,
+            product_id_field="items__product_variant__product_id",
+            variant_id_field="items__product_variant_id",
+            sku_field="items__sku_snapshot",
+            name_fields=["items__product_name_snapshot"])
+        batch = querying.param(request, "batch_code", "batch")
         if batch:
             qs = qs.filter(batch_code=batch)
+        source = querying.param(request, "source", "source_code")
+        if source:
+            qs = qs.filter(order_source__code=source.upper())
+        cash_remitted = querying.bool_param(
+            request, "is_cash_remitted", "da_chuyen_quy", "cash_remitted")
+        if cash_remitted is not None:
+            qs = qs.filter(cash_remitted_at__isnull=not cash_remitted)
+        qs = qs.distinct()
+        qs = querying.apply_sort(qs, request, ORDER_SORTS,
+                                 default=["-order_date", "-id"])
         return paginate(request, self, qs, OrderSerializer)
 
 
@@ -508,8 +673,51 @@ class AdminOrderDetailView(APIView):
                 get_object_or_404(Staff, pk=staff_id, deleted_at__isnull=True)
             setattr(order, field, staff_id)
         order.updated_by = request.user
+        try:
+            with transaction.atomic():
+                order.save()
+                # Stock follows status: cancel/return puts the deducted
+                # stock back (same warehouses); reopening a previously
+                # restocked order deducts again (400 if now short).
+                # Orders predating stock deduction have no SALE ledger
+                # and are left untouched.
+                _was_dead = old_status in ("CANCELLED", "RETURNED")
+                _is_dead = order.order_status.code in (
+                    "CANCELLED", "RETURNED")
+                if _is_dead and not _was_dead:
+                    services.restock_order(order, user=request.user)
+                elif _was_dead and not _is_dead and \
+                        not services.order_stock_net(order.id):
+                    from apps.inventory.models import \
+                        InventoryTransaction
+                    had_sale = InventoryTransaction.objects.filter(
+                        reference_type="ORDER", reference_id=order.id,
+                        inventory_transaction_type__code="SALE").exists()
+                    if had_sale:
+                        items = list(order.items.select_related(
+                            "product_variant",
+                            "product_variant__product").prefetch_related(
+                            Prefetch(
+                                "product_variant__combo_items",
+                                queryset=ComboItem.objects.filter(
+                                    deleted_at__isnull=True)
+                                .select_related(
+                                    "component_variant",
+                                    "component_variant__product"))))
+                        requirements = services.expand_requirements(
+                            [(i.product_variant, i.quantity)
+                             for i in items
+                             if i.deleted_at is None])
+                        services.deduct_stock(
+                            requirements=requirements,
+                            reference_type="ORDER", reference_id=order.id,
+                            user=request.user,
+                            note=f"Xuất kho lại đơn {order.order_no}")
+        except services.InsufficientStockError as exc:
+            return insufficient_stock_response(exc)
+        except services.BundleConfigurationError as exc:
+            return bundle_configuration_response(exc)
         with transaction.atomic():
-            order.save()
             # Loyalty points are credited at order creation; reverse on
             # cancel/return and re-credit if the order is reopened.
             points = sum(i.points_earned for i in order.items.all())
@@ -531,25 +739,82 @@ class AdminOrderDetailView(APIView):
                                    message="Order updated.")
 
 
+INVENTORY_SORTS = {
+    "quantity": "quantity", "sku": "product_variant__sku",
+    "product_name": "product_variant__product__name",
+    "warehouse": "warehouse__warehouse_name",
+    "warehouse_name": "warehouse__warehouse_name",
+    "stock_alert": "product_variant__stock_alert",
+    "updated_at": "updated_at", "id": "id",
+}
+
+
 class AdminInventoryListView(APIView):
     serializer_class = InventoryRowSerializer
     permission_classes = [IsStaff]
 
     def get(self, request):
         qs = (WarehouseInventory.objects
-              .select_related("warehouse", "product_variant",
-                              "product_variant__product")
-              .order_by("warehouse_id", "product_variant__sku"))
-        warehouse_id = request.query_params.get("warehouse_id")
-        variant_id = request.query_params.get("product_variant_id") or \
-            request.query_params.get("variant_id")
-        if warehouse_id:
+              .select_related("warehouse", "warehouse__manager_staff",
+                              "product_variant",
+                              "product_variant__product",
+                              "product_variant__product__category"))
+        # Bundles have no stock of their own; legacy rows are hidden
+        # unless explicitly requested.
+        if not querying.bool_param(request, "include_bundles"):
+            qs = qs.exclude(product_variant__product__is_bundle=True)
+        search = querying.search_term(request)
+        if search:
+            qs = qs.filter(
+                Q(product_variant__sku__icontains=search)
+                | Q(product_variant__product__name__icontains=search)
+                | Q(product_variant__product__code__icontains=search)
+                | Q(product_variant__product__slug__icontains=search)
+                | Q(warehouse__warehouse_code__icontains=search)
+                | Q(warehouse__warehouse_name__icontains=search)
+                | Q(warehouse__manager_staff__full_name__icontains=search))
+        warehouse_id = querying.int_param(request, "warehouse_id",
+                                          "warehouse")
+        if warehouse_id is not None:
             qs = qs.filter(warehouse_id=warehouse_id)
-        if variant_id:
-            qs = qs.filter(product_variant_id=variant_id)
-        if request.query_params.get("low_stock") in ("1", "true", "True"):
-            from django.db.models import F
-            qs = qs.filter(quantity__lte=F("product_variant__stock_alert"))
+        qs = querying.apply_staff(
+            qs, request, id_fields=["warehouse__manager_staff_id"],
+            name_fields=["warehouse__manager_staff__full_name"])
+        qs = querying.apply_product(
+            qs, request,
+            product_id_field="product_variant__product_id",
+            variant_id_field="product_variant_id",
+            sku_field="product_variant__sku",
+            name_fields=["product_variant__product__name"])
+        qs = apply_category_filter(
+            qs, request, field="product_variant__product__category_id")
+        status_code = querying.param(request, "status", "status_code")
+        if status_code:
+            qs = qs.filter(
+                product_variant__status__code=status_code.upper())
+        is_active = querying.bool_param(request, "is_active")
+        if is_active is not None:
+            qs = qs.filter(product_variant__is_active=is_active)
+        if querying.bool_param(request, "low_stock"):
+            qs = qs.filter(
+                quantity__lte=F("product_variant__stock_alert"))
+        in_stock = querying.bool_param(request, "in_stock")
+        if in_stock is not None:
+            qs = qs.filter(quantity__gt=0) if in_stock else \
+                qs.filter(quantity__lte=0)
+        for param_name, lookup in (("min_quantity", "quantity__gte"),
+                                   ("max_quantity", "quantity__lte")):
+            raw = querying.param(request, param_name)
+            if raw is not None:
+                try:
+                    qs = qs.filter(**{lookup: Decimal(raw)})
+                except Exception:
+                    raise querying.serializers.ValidationError(
+                        {param_name: "Must be a number."})
+        qs = querying.apply_date_range(qs, request, "updated_at")
+        qs = querying.apply_sort(
+            qs, request, INVENTORY_SORTS,
+            default=["warehouse_id", "product_variant__sku", "id"])
         return paginate(request, self, qs, InventoryRowSerializer)
 
 
@@ -557,17 +822,56 @@ class AdminPurchaseListCreateView(APIView):
     serializer_class = PurchaseSerializer
     permission_classes = [IsStaff]
 
+    @extend_schema(operation_id="admin_purchases_list")
     def get(self, request):
         qs = (Purchase.objects.filter(deleted_at__isnull=True)
-              .select_related("purchase_status").prefetch_related("items"))
-        for param, field in (("batch_code", "batch_code"),
-                             ("batch", "batch_code"),
-                             ("supplier_id", "supplier_id"),
-                             ("warehouse_id", "warehouse_id"),
-                             ("purchase_staff_id", "purchase_staff_id")):
-            value = request.query_params.get(param)
-            if value:
+              .select_related("purchase_status", "supplier", "warehouse",
+                              "purchase_staff")
+              .prefetch_related("items"))
+        qs = querying.apply_status(qs, request, "purchase_status__code")
+        search = querying.search_term(request)
+        if search:
+            qs = qs.filter(
+                Q(purchase_no__icontains=search)
+                | Q(supplier_name_snapshot__icontains=search)
+                | Q(warehouse_name_snapshot__icontains=search)
+                | Q(batch_code__icontains=search)
+                | Q(note__icontains=search)
+                | Q(items__sku_snapshot__icontains=search)
+                | Q(items__product_name_snapshot__icontains=search))
+        qs = querying.apply_date_range(qs, request, "purchase_date")
+        qs = querying.apply_staff(
+            qs, request, id_fields=["purchase_staff_id"],
+            name_fields=["purchase_staff__full_name"])
+        for param_name, field in (("supplier_id", "supplier_id"),
+                                  ("warehouse_id", "warehouse_id"),
+                                  ("purchase_staff_id",
+                                   "purchase_staff_id")):
+            value = querying.int_param(request, param_name)
+            if value is not None:
                 qs = qs.filter(**{field: value})
+        qs = querying.apply_product(
+            qs, request,
+            product_id_field="items__product_variant__product_id",
+            variant_id_field="items__product_variant_id",
+            sku_field="items__sku_snapshot",
+            name_fields=["items__product_name_snapshot"])
+        batch = querying.param(request, "batch_code", "batch")
+        if batch:
+            qs = qs.filter(batch_code=batch)
+        cash_returned = querying.bool_param(
+            request, "is_cash_returned", "da_chuyen_lai")
+        if cash_returned is not None:
+            qs = qs.filter(cash_returned_at__isnull=not cash_returned)
+        qs = qs.distinct()
+        qs = querying.apply_sort(
+            qs, request,
+            {"purchase_date": "purchase_date",
+             "received_date": "received_date",
+             "total_amount": "total_amount", "total": "total_amount",
+             "created_at": "created_at", "purchase_no": "purchase_no",
+             "id": "id"},
+            default=["-purchase_date", "-id"])
         return paginate(request, self, qs, PurchaseSerializer)
 
     def post(self, request):
@@ -582,13 +886,25 @@ class AdminPurchaseListCreateView(APIView):
             deleted_at__isnull=True)
         variant_ids = [i["resolved_variant_id"] for i in data["items"]]
         variants = {v.id: v for v in ProductVariant.objects.filter(
-            id__in=variant_ids, deleted_at__isnull=True).select_related("product")}
+            id__in=variant_ids, deleted_at__isnull=True)
+            .select_related("product").prefetch_related(Prefetch(
+                "combo_items",
+                queryset=ComboItem.objects.filter(deleted_at__isnull=True)
+                .select_related("component_variant",
+                                "component_variant__product")))}
         missing = [vid for vid in variant_ids if vid not in variants]
         if missing:
             return ApiResponse.error(
                 message="Some products are unavailable.",
                 errors={"items": f"Unknown product_variant_id(s): {missing}"},
                 status_code=status.HTTP_400_BAD_REQUEST)
+
+        try:
+            services.expand_requirements(
+                [(variants[i["resolved_variant_id"]],
+                  Decimal(i["quantity"])) for i in data["items"]])
+        except services.BundleConfigurationError as exc:
+            return bundle_configuration_response(exc)
 
         with transaction.atomic():
             purchase_status = services.get_or_create_lookup(
@@ -647,10 +963,16 @@ class AdminPurchaseListCreateView(APIView):
                 type_code="PURCHASE", type_name="Nhập hàng",
                 reference_type="PURCHASE", reference_id=purchase.id,
                 user=request.user, note=data.get("note") or None)
-            for variant, quantity, _cost, _disc, _sub in lines:
+            # Bundle lines stock-in their components, never the bundle.
+            requirements = services.expand_requirements(
+                [(variant, quantity)
+                 for variant, quantity, *_ in lines])
+            for entry in requirements.values():
                 services.apply_inventory_change(
-                    warehouse=warehouse, variant=variant, delta=quantity,
-                    movement_code="IN", transaction_obj=txn, user=request.user)
+                    warehouse=warehouse, variant=entry["variant"],
+                    delta=entry["quantity"], movement_code="IN",
+                    transaction_obj=txn, user=request.user,
+                    note="; ".join(entry["notes"]) or None)
             purchase.inventory_transaction = txn
             purchase.save(update_fields=["inventory_transaction", "updated_at"])
 
@@ -712,7 +1034,35 @@ class AdminAdjustmentListCreateView(APIView):
 
     def get(self, request):
         qs = (StockAdjustment.objects.filter(deleted_at__isnull=True)
-              .select_related("adjustment_reason").prefetch_related("items"))
+              .select_related("adjustment_reason", "warehouse",
+                              "adjustment_staff")
+              .prefetch_related("items"))
+        search = querying.search_term(request)
+        if search:
+            qs = qs.filter(
+                Q(adjustment_no__icontains=search)
+                | Q(note__icontains=search)
+                | Q(items__sku_snapshot__icontains=search)
+                | Q(items__product_name_snapshot__icontains=search))
+        qs = querying.apply_date_range(qs, request, "adjustment_date")
+        qs = querying.apply_staff(
+            qs, request, id_fields=["adjustment_staff_id"],
+            name_fields=["adjustment_staff__full_name"])
+        warehouse_id = querying.int_param(request, "warehouse_id")
+        if warehouse_id is not None:
+            qs = qs.filter(warehouse_id=warehouse_id)
+        qs = querying.apply_product(
+            qs, request,
+            product_id_field="items__product_variant__product_id",
+            variant_id_field="items__product_variant_id",
+            sku_field="items__sku_snapshot",
+            name_fields=["items__product_name_snapshot"])
+        qs = qs.distinct()
+        qs = querying.apply_sort(
+            qs, request,
+            {"adjustment_date": "adjustment_date",
+             "created_at": "created_at", "id": "id"},
+            default=["-adjustment_date", "-id"])
         return paginate(request, self, qs, StockAdjustmentSerializer)
 
     def post(self, request):
@@ -738,6 +1088,14 @@ class AdminAdjustmentListCreateView(APIView):
             return ApiResponse.error(
                 message="Some products are unavailable.",
                 errors={"items": f"Unknown product_variant_id(s): {missing}"},
+                status_code=status.HTTP_400_BAD_REQUEST)
+        bundle_skus = [v.sku for v in variants.values()
+                       if v.product.is_bundle]
+        if bundle_skus:
+            return ApiResponse.error(
+                message="Bundle không có tồn kho riêng; hãy điều chỉnh "
+                        "từng thành phần.",
+                errors={"items": f"Bundle variant(s): {bundle_skus}"},
                 status_code=status.HTTP_400_BAD_REQUEST)
 
         with transaction.atomic():
@@ -885,14 +1243,65 @@ class AdminTransferListCreateView(APIView):
     serializer_class = TransferSerializer
     permission_classes = [IsStaff]
 
+    @extend_schema(operation_id="admin_transfers_list")
     def get(self, request):
         qs = (Transfer.objects.filter(deleted_at__isnull=True)
-              .select_related("transfer_status", "transfer_reason")
+              .select_related("transfer_status", "transfer_reason",
+                              "source_warehouse", "destination_warehouse",
+                              "transfer_staff", "received_staff")
               .prefetch_related("items"))
-        for param in ("source_warehouse_id", "destination_warehouse_id"):
-            value = request.query_params.get(param)
-            if value:
-                qs = qs.filter(**{param: value})
+        qs = querying.apply_status(qs, request, "transfer_status__code")
+        search = querying.search_term(request)
+        if search:
+            qs = qs.filter(
+                Q(transfer_no__icontains=search)
+                | Q(source_warehouse_snapshot__icontains=search)
+                | Q(destination_warehouse_snapshot__icontains=search)
+                | Q(note__icontains=search)
+                | Q(items__sku_snapshot__icontains=search)
+                | Q(items__product_name_snapshot__icontains=search))
+        qs = querying.apply_date_range(qs, request, "transfer_date")
+        # Chia hàng is per person: staff matches either side (explicit
+        # transfer/received staff or the warehouse managers).
+        qs = querying.apply_staff(
+            qs, request,
+            id_fields=["transfer_staff_id", "received_staff_id",
+                       "source_warehouse__manager_staff_id",
+                       "destination_warehouse__manager_staff_id"],
+            name_fields=["transfer_staff__full_name",
+                         "received_staff__full_name",
+                         "source_warehouse__manager_staff__full_name",
+                         "destination_warehouse__manager_staff__full_name"])
+        qs = querying.apply_staff(
+            qs, request,
+            id_fields=["source_warehouse__manager_staff_id",
+                       "transfer_staff_id"],
+            name_fields=["source_warehouse__manager_staff__full_name"],
+            param_names=("from_staff_id", "source_staff_id"))
+        qs = querying.apply_staff(
+            qs, request,
+            id_fields=["destination_warehouse__manager_staff_id",
+                       "received_staff_id"],
+            name_fields=["destination_warehouse__manager_staff__full_name"],
+            param_names=("to_staff_id", "destination_staff_id"))
+        for param_name in ("source_warehouse_id",
+                           "destination_warehouse_id"):
+            value = querying.int_param(request, param_name)
+            if value is not None:
+                qs = qs.filter(**{param_name: value})
+        qs = querying.apply_product(
+            qs, request,
+            product_id_field="items__product_variant__product_id",
+            variant_id_field="items__product_variant_id",
+            sku_field="items__sku_snapshot",
+            name_fields=["items__product_name_snapshot"])
+        qs = qs.distinct()
+        qs = querying.apply_sort(
+            qs, request,
+            {"transfer_date": "transfer_date",
+             "created_at": "created_at", "transfer_no": "transfer_no",
+             "id": "id"},
+            default=["-transfer_date", "-id"])
         return paginate(request, self, qs, TransferSerializer)
 
     def post(self, request):
@@ -951,27 +1360,36 @@ class AdminTransferListCreateView(APIView):
         variant_ids = [i["resolved_variant_id"] for i in data["items"]]
         variants = {v.id: v for v in ProductVariant.objects.filter(
             id__in=variant_ids, deleted_at__isnull=True)
-            .select_related("product")}
+            .select_related("product").prefetch_related(Prefetch(
+                "combo_items",
+                queryset=ComboItem.objects.filter(deleted_at__isnull=True)
+                .select_related("component_variant",
+                                "component_variant__product")))}
         missing = [vid for vid in variant_ids if vid not in variants]
         if missing:
             return ApiResponse.error(
                 message="Some products are unavailable.",
                 errors={"items": f"Unknown product_variant_id(s): {missing}"},
                 status_code=status.HTTP_400_BAD_REQUEST)
+        try:
+            # Bundle lines move their components between people.
+            requirements = services.expand_requirements(
+                [(variants[i["resolved_variant_id"]],
+                  Decimal(i["quantity"])) for i in data["items"]])
+        except services.BundleConfigurationError as exc:
+            return bundle_configuration_response(exc)
 
         with transaction.atomic():
             # Validate source stock under row locks before moving anything.
-            needed = {}
-            for item in data["items"]:
-                vid = item["resolved_variant_id"]
-                needed[vid] = needed.get(vid, Decimal("0")) \
-                    + Decimal(item["quantity"])
+            needed = {vid: entry["quantity"]
+                      for vid, entry in requirements.items()}
             rows = {row.product_variant_id: row for row in
                     WarehouseInventory.objects.select_for_update().filter(
                         warehouse=source,
-                        product_variant_id__in=variant_ids)}
+                        product_variant_id__in=list(needed))}
             insufficient = [
-                variants[vid].sku for vid, qty in needed.items()
+                requirements[vid]["variant"].sku
+                for vid, qty in needed.items()
                 if (rows[vid].quantity if vid in rows else Decimal("0")) < qty]
             if insufficient:
                 return ApiResponse.error(
@@ -1010,17 +1428,17 @@ class AdminTransferListCreateView(APIView):
                 type_code="TRANSFER", type_name="Chuyển kho",
                 reference_type="TRANSFER", reference_id=transfer.id,
                 user=request.user, note=data.get("note") or None)
-            for item in data["items"]:
-                variant = variants[item["resolved_variant_id"]]
-                quantity = Decimal(item["quantity"])
+            for entry in requirements.values():
+                variant, quantity = entry["variant"], entry["quantity"]
+                note = "; ".join(entry["notes"]) or None
                 services.apply_inventory_change(
                     warehouse=source, variant=variant, delta=-quantity,
                     movement_code="OUT", transaction_obj=txn,
-                    user=request.user)
+                    user=request.user, note=note)
                 services.apply_inventory_change(
                     warehouse=destination, variant=variant, delta=quantity,
                     movement_code="IN", transaction_obj=txn,
-                    user=request.user)
+                    user=request.user, note=note)
             transfer.inventory_transaction = txn
             transfer.save(update_fields=["inventory_transaction",
                                          "updated_at"])
@@ -1061,7 +1479,16 @@ class AdminCustomerListView(APIView):
         if search:
             qs = qs.filter(Q(phone__icontains=search)
                            | Q(full_name__icontains=search)
-                           | Q(customer_code__icontains=search))
+                           | Q(customer_code__icontains=search)
+                           | Q(email__icontains=search))
+        qs = querying.apply_date_range(qs, request, "created_at")
+        qs = querying.apply_sort(
+            qs, request,
+            {"created_at": "created_at", "full_name": "full_name",
+             "total_spent": "total_spent", "total_orders": "total_orders",
+             "loyalty_points": "loyalty_points",
+             "last_order_at": "last_order_at", "id": "id"},
+            default=["-created_at", "-id"])
         return paginate(request, self, qs, CustomerSerializer)
 
 
@@ -1077,8 +1504,24 @@ class AdminCustomerRedeemPointsView(APIView):
         variant = None
         if variant_id:
             variant = get_object_or_404(
-                ProductVariant.objects.select_related("product"),
+                ProductVariant.objects.select_related("product")
+                .prefetch_related(Prefetch(
+                    "combo_items",
+                    queryset=ComboItem.objects.filter(
+                        deleted_at__isnull=True)
+                    .select_related("component_variant",
+                                    "component_variant__product"))),
                 pk=variant_id, deleted_at__isnull=True)
+        allocations = []
+        try:
+            return self._redeem(request, pk, data, variant)
+        except services.InsufficientStockError as exc:
+            return insufficient_stock_response(exc)
+        except services.BundleConfigurationError as exc:
+            return bundle_configuration_response(exc)
+
+    def _redeem(self, request, pk, data, variant):
+        allocations = []
         with transaction.atomic():
             customer = get_object_or_404(
                 Customer.objects.select_for_update(), pk=pk,
@@ -1118,6 +1561,8 @@ class AdminCustomerRedeemPointsView(APIView):
                         + (f". {data['note']}" if data.get("note") else "")),
                     created_by=request.user, updated_by=request.user,
                 )
+                bundle_note = services.bundle_snapshot_note(
+                    variant, quantity)
                 OrderItem.objects.create(
                     order=order, product_variant=variant,
                     sku_snapshot=variant.sku,
@@ -1125,8 +1570,15 @@ class AdminCustomerRedeemPointsView(APIView):
                     quantity=quantity, unit_price=unit_price,
                     discount_amount=gross, subtotal=Decimal("0"),
                     points_earned=0,
-                    note=f"Đổi {data['points']} điểm",
+                    note=(f"Đổi {data['points']} điểm"
+                          + (f". {bundle_note}" if bundle_note else "")),
                     created_by=request.user, updated_by=request.user)
+                allocations = services.deduct_stock(
+                    requirements=services.expand_requirements(
+                        [(variant, quantity)]),
+                    reference_type="ORDER", reference_id=order.id,
+                    user=request.user,
+                    note=f"Đổi điểm đơn {order.order_no}")
             audit(request, "CUSTOMER", "customers", customer.id,
                   "POINTS_REDEEMED",
                   {"points": data["points"],
@@ -1134,6 +1586,8 @@ class AdminCustomerRedeemPointsView(APIView):
                    "sku": variant.sku if variant else None})
         result = CustomerSerializer(customer).data
         result["points_redeemed"] = data["points"]
+        result["stock_allocations"] = services.public_allocations(
+            allocations)
         result["order"] = (OrderSerializer(
             Order.objects.select_related("order_status", "order_source")
             .prefetch_related("items").get(pk=order.pk)).data
@@ -1176,7 +1630,23 @@ class AdminMoneyBagListCreateView(APIView):
         txn_type = request.query_params.get("transaction_type") \
             or request.query_params.get("type")
         if txn_type:
-            qs = qs.filter(transaction_type=txn_type)
+            qs = qs.filter(transaction_type=txn_type.upper())
+        search = querying.search_term(request)
+        if search:
+            qs = qs.filter(Q(transaction_no__icontains=search)
+                           | Q(note__icontains=search)
+                           | Q(from_staff__full_name__icontains=search)
+                           | Q(to_staff__full_name__icontains=search))
+        qs = querying.apply_date_range(qs, request, "transaction_date")
+        qs = querying.apply_staff(
+            qs, request, id_fields=["from_staff_id", "to_staff_id"],
+            name_fields=["from_staff__full_name", "to_staff__full_name"])
+        qs = qs.distinct()
+        qs = querying.apply_sort(
+            qs, request,
+            {"transaction_date": "transaction_date", "amount": "amount",
+             "created_at": "created_at", "id": "id"},
+            default=["-transaction_date", "-id"])
         return paginate(request, self, qs, MoneyBagTransactionSerializer)
 
     def post(self, request):
@@ -1315,6 +1785,7 @@ class AdminInventoryValueReportView(APIView):
 
     def get(self, request):
         qs = (WarehouseInventory.objects.filter(warehouse__is_active=True)
+              .exclude(product_variant__product__is_bundle=True)
               .select_related("warehouse", "product_variant",
                               "product_variant__product"))
         warehouse_id = request.query_params.get("warehouse_id")
@@ -1461,3 +1932,192 @@ class AdminMoneyBagReportView(APIView):
         if end_dt:
             qs = qs.filter(transaction_date__lt=end_dt)
         return ApiResponse.success(data=money_bag_summary(qs))
+
+
+# ---------------------------------------------------------------------------
+# Admin overview / dashboard summary
+# ---------------------------------------------------------------------------
+class AdminOverviewView(APIView):
+    """Counts, revenue, low stock for the admin dashboard.
+
+    Optional ?date_from=&date_to= adds a revenue/count block for that
+    range; ?low_stock_limit= caps the low-stock list (default 20).
+    """
+
+    serializer_class = SalesReportSerializer
+    permission_classes = [IsStaff]
+
+    def get(self, request):
+        tz = timezone.get_current_timezone()
+        today = timezone.localdate()
+        day_start = datetime.combine(today, time.min, tzinfo=tz)
+        month_start = datetime.combine(today.replace(day=1), time.min,
+                                       tzinfo=tz)
+        year_start = datetime.combine(today.replace(month=1, day=1),
+                                      time.min, tzinfo=tz)
+        valid_orders = _valid_orders()
+        all_orders = Order.objects.filter(deleted_at__isnull=True)
+
+        def revenue_block(qs):
+            totals = qs.aggregate(count=Count("id"),
+                                  revenue=Sum("order_total"),
+                                  product_total=Sum("product_total"),
+                                  shipping_fee=Sum("shipping_fee"))
+            return {
+                "orders_count": totals["count"] or 0,
+                "revenue": str(services.money(totals["revenue"])),
+                "product_total": str(services.money(
+                    totals["product_total"])),
+                "shipping_fee": str(services.money(
+                    totals["shipping_fee"])),
+            }
+
+        revenue = {
+            "today": revenue_block(
+                valid_orders.filter(order_date__gte=day_start)),
+            "this_month": revenue_block(
+                valid_orders.filter(order_date__gte=month_start)),
+            "this_year": revenue_block(
+                valid_orders.filter(order_date__gte=year_start)),
+            "total": revenue_block(valid_orders),
+        }
+        if querying.param(request, "date_from", "from", "date_to", "to"):
+            ranged = querying.apply_date_range(
+                valid_orders, request, "order_date")
+            revenue["range"] = revenue_block(ranged)
+            revenue["range"]["date_from"] = querying.param(
+                request, "date_from", "from")
+            revenue["range"]["date_to"] = querying.param(
+                request, "date_to", "to")
+
+        orders_by_status = [{
+            "status_code": row["order_status__code"],
+            "status_name": row["order_status__name"],
+            "count": row["count"],
+            "order_total": str(services.money(row["total"])),
+        } for row in all_orders.values(
+            "order_status__code", "order_status__name")
+            .annotate(count=Count("id"), total=Sum("order_total"))
+            .order_by("order_status__code")]
+
+        tracked = (WarehouseInventory.objects
+                   .filter(warehouse__is_active=True,
+                           warehouse__deleted_at__isnull=True)
+                   .exclude(product_variant__product__is_bundle=True)
+                   .filter(product_variant__is_track_inventory=True,
+                           product_variant__deleted_at__isnull=True,
+                           product_variant__product__deleted_at__isnull=True)
+                   .select_related("warehouse", "warehouse__manager_staff",
+                                   "product_variant",
+                                   "product_variant__product"))
+        low_stock_qs = tracked.filter(
+            quantity__lte=F("product_variant__stock_alert"))
+        try:
+            low_limit = int(request.query_params.get(
+                "low_stock_limit", 20))
+        except (TypeError, ValueError):
+            low_limit = 20
+        low_limit = max(1, min(low_limit, 100))
+        low_stock = [{
+            "warehouse_id": row.warehouse_id,
+            "warehouse_code": row.warehouse.warehouse_code,
+            "warehouse_name": row.warehouse.warehouse_name,
+            "staff_id": row.warehouse.manager_staff_id,
+            "staff_name": (row.warehouse.manager_staff.full_name
+                           if row.warehouse.manager_staff_id else None),
+            "product_variant_id": row.product_variant_id,
+            "sku": row.product_variant.sku,
+            "product_id": row.product_variant.product_id,
+            "product_name": row.product_variant.product.name,
+            "quantity": str(row.quantity),
+            "stock_alert": row.product_variant.stock_alert,
+        } for row in low_stock_qs.order_by(
+            "quantity", "product_variant__sku")[:low_limit]]
+
+        inventory_totals = {"quantity": Decimal("0"),
+                            "cost_value": Decimal("0"),
+                            "expected_revenue": Decimal("0")}
+        per_warehouse = {}
+        for row in tracked:
+            variant = row.product_variant
+            qty = row.quantity or Decimal("0")
+            inventory_totals["quantity"] += qty
+            inventory_totals["cost_value"] += qty * (
+                variant.cost_price or Decimal("0"))
+            inventory_totals["expected_revenue"] += qty * (
+                variant.sale_price or Decimal("0"))
+            bucket = per_warehouse.setdefault(row.warehouse_id, {
+                "warehouse_id": row.warehouse_id,
+                "warehouse_code": row.warehouse.warehouse_code,
+                "warehouse_name": row.warehouse.warehouse_name,
+                "staff_id": row.warehouse.manager_staff_id,
+                "staff_name": (row.warehouse.manager_staff.full_name
+                               if row.warehouse.manager_staff_id
+                               else None),
+                "total_quantity": Decimal("0"), "sku_count": 0,
+                "low_stock_count": 0})
+            bucket["total_quantity"] += qty
+            bucket["sku_count"] += 1
+            if qty <= Decimal(variant.stock_alert or 0):
+                bucket["low_stock_count"] += 1
+        warehouses = []
+        for bucket in sorted(per_warehouse.values(),
+                             key=lambda b: b["warehouse_id"]):
+            bucket = dict(bucket)
+            bucket["total_quantity"] = str(bucket["total_quantity"])
+            warehouses.append(bucket)
+
+        recent_orders = OrderSerializer(
+            all_orders.select_related("order_status", "order_source")
+            .prefetch_related("items")
+            .order_by("-order_date", "-id")[:5], many=True).data
+
+        return ApiResponse.success(data={
+            "generated_at": timezone.now().isoformat(),
+            "counts": {
+                "orders_total": all_orders.count(),
+                "orders_new": all_orders.filter(
+                    order_status__code="NEW").count(),
+                "orders_today": all_orders.filter(
+                    order_date__gte=day_start).count(),
+                "orders_this_month": all_orders.filter(
+                    order_date__gte=month_start).count(),
+                "products_total": Product.objects.filter(
+                    deleted_at__isnull=True).count(),
+                "products_active": Product.objects.filter(
+                    deleted_at__isnull=True, is_active=True).count(),
+                "bundles_total": Product.objects.filter(
+                    deleted_at__isnull=True, is_bundle=True).count(),
+                "bundles_active": Product.objects.filter(
+                    deleted_at__isnull=True, is_bundle=True,
+                    is_active=True).count(),
+                "variants_total": ProductVariant.objects.filter(
+                    deleted_at__isnull=True).count(),
+                "customers_total": Customer.objects.filter(
+                    deleted_at__isnull=True).count(),
+                "purchases_total": Purchase.objects.filter(
+                    deleted_at__isnull=True).count(),
+                "transfers_total": Transfer.objects.filter(
+                    deleted_at__isnull=True).count(),
+                "warehouses_total": Warehouse.objects.filter(
+                    deleted_at__isnull=True, is_active=True).count(),
+                "staff_total": Staff.objects.filter(
+                    deleted_at__isnull=True, is_active=True).count(),
+                "low_stock_count": low_stock_qs.count(),
+                "out_of_stock_count": tracked.filter(
+                    quantity__lte=0).count(),
+            },
+            "revenue": revenue,
+            "orders_by_status": orders_by_status,
+            "low_stock": low_stock,
+            "inventory": {
+                "total_quantity": str(inventory_totals["quantity"]),
+                "total_cost_value": str(services.money(
+                    inventory_totals["cost_value"])),
+                "total_expected_revenue": str(services.money(
+                    inventory_totals["expected_revenue"])),
+                "warehouses": warehouses,
+            },
+            "money_bag": money_bag_summary(),
+            "recent_orders": recent_orders,
+        })

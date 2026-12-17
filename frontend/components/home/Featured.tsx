@@ -1,6 +1,6 @@
 "use client";
 
-import { CircleAlert, RefreshCw, Search } from "lucide-react";
+import { RefreshCw, Search } from "lucide-react";
 import ProductCard from "@/components/shop/ProductCard";
 import { Skeleton } from "@/components/ui/skeleton";
 import type { Product, ProductVariant } from "@/lib/api";
@@ -12,7 +12,6 @@ export default function Featured({
   subtitle = "Thêm lựa chọn spirits cho tủ lạnh của bạn, ngoài chai Jagermeister chủ lực.",
   products,
   loading,
-  isFallback,
   error,
   query,
   onQueryChange,
@@ -25,7 +24,6 @@ export default function Featured({
   subtitle?: string;
   products: Product[];
   loading: boolean;
-  isFallback: boolean;
   error: string | null;
   query: string;
   onQueryChange: (q: string) => void;
@@ -57,24 +55,6 @@ export default function Featured({
         </label>
       </div>
 
-      {isFallback && !loading && (
-        <div className="mt-7 flex flex-wrap items-center gap-3 rounded-2xl border border-orange-400/35 bg-orange-400/10 px-4 py-3 text-sm text-orange-100">
-          <CircleAlert className="size-5 shrink-0 text-orange-300" aria-hidden />
-          <p className="min-w-0 flex-1">
-            Chưa kết nối được máy chủ đặt hàng{error ? ` (${error})` : ""}. Đang hiển thị{" "}
-            <strong>menu của shop với giá niêm yết thật</strong> — đặt hàng online sẽ mở khi
-            kết nối lại, hoặc gọi/Zalo cho shop để đặt ngay.
-          </p>
-          <button
-            type="button"
-            onClick={onRetry}
-            className="btn-secondary btn-compact min-w-36 shrink-0"
-          >
-            <RefreshCw className="size-4" aria-hidden /> Thử lại
-          </button>
-        </div>
-      )}
-
       {loading ? (
         <div className="mt-9 grid gap-6 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4" aria-label="Đang tải sản phẩm">
           {Array.from({ length: 8 }).map((_, i) => (
@@ -89,9 +69,18 @@ export default function Featured({
           ))}
         </div>
       ) : products.length === 0 ? (
-        <p className="mt-12 rounded-3xl border border-dashed border-emerald-100/20 py-16 text-center text-emerald-100/60">
-          Không tìm thấy sản phẩm phù hợp. Thử từ khóa hoặc danh mục khác nhé.
-        </p>
+        <div className="mt-12 rounded-3xl border border-dashed border-emerald-100/20 px-6 py-16 text-center text-emerald-100/60">
+          <p>
+            {error
+              ? "Chưa tải được sản phẩm từ máy chủ nên mục này đang trống."
+              : "Không tìm thấy sản phẩm phù hợp. Thử từ khóa hoặc danh mục khác nhé."}
+          </p>
+          {error && (
+            <button type="button" onClick={onRetry} className="btn-secondary btn-compact mt-6 min-w-36">
+              <RefreshCw className="size-4" aria-hidden /> Thử lại
+            </button>
+          )}
+        </div>
       ) : (
         <div className="mt-9 grid gap-6 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
           {products.map((p) => (
