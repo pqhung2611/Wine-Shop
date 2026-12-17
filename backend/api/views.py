@@ -73,8 +73,11 @@ def paginate(request, view, queryset, serializer_class):
     page = paginator.paginate_queryset(queryset, request, view=view)
     if page is not None:
         return paginator.get_paginated_response(
-            serializer_class(page, many=True).data)
-    return ApiResponse.success(data=serializer_class(queryset, many=True).data)
+            serializer_class(page, many=True,
+                             context={"request": request}).data)
+    return ApiResponse.success(
+        data=serializer_class(queryset, many=True,
+                              context={"request": request}).data)
 
 
 def points_for_subtotal(subtotal):
@@ -148,14 +151,14 @@ def public_products_queryset():
     )
     return (
         Product.objects.filter(
-            deleted_at__isnull=True,
+            deleted_at__isnull=True, is_active=True,
             status__code="ACTIVE",
             category__is_active=True, category__deleted_at__isnull=True,
             brand__is_active=True, brand__deleted_at__isnull=True,
         )
         .select_related("category", "brand", "origin_country", "status")
         .prefetch_related(Prefetch("variants", queryset=active_variants))
-        .order_by("-is_featured", "name")
+        .order_by("sort_order", "-is_featured", "name")
     )
 
 
@@ -217,7 +220,8 @@ class PublicOrderCreateView(APIView):
         variants = {
             v.id: v for v in ProductVariant.objects.filter(
                 id__in=variant_ids, is_active=True, deleted_at__isnull=True,
-                product__deleted_at__isnull=True, product__status__code="ACTIVE",
+                product__deleted_at__isnull=True, product__is_active=True,
+                product__status__code="ACTIVE",
             ).filter(Q(status__isnull=True) | Q(status__code="ACTIVE"))
             .select_related("product")
         }

@@ -9,9 +9,12 @@ import {
   Boxes,
   CircleAlert,
   ClipboardList,
+  Database,
   Leaf,
   LoaderCircle,
   LogOut,
+  Martini,
+  Package,
   PackagePlus,
   Plus,
   RefreshCw,
@@ -19,6 +22,9 @@ import {
   Trash2,
 } from "lucide-react";
 import Loading from "@/components/common/Loading";
+import CatalogTab from "@/components/admin/CatalogTab";
+import MasterdataTab from "@/components/admin/MasterdataTab";
+import RecipesTab from "@/components/admin/RecipesTab";
 import ReportsExtra from "@/components/admin/ReportsExtra";
 import TransferTab from "@/components/admin/TransferTab";
 import {
@@ -45,7 +51,15 @@ import {
   toNumber,
 } from "@/lib/api";
 
-type Tab = "orders" | "inventory" | "transfer" | "purchase" | "sales";
+type Tab =
+  | "orders"
+  | "inventory"
+  | "transfer"
+  | "purchase"
+  | "catalog"
+  | "masterdata"
+  | "recipes"
+  | "sales";
 
 type OrderDraft = {
   status: string;
@@ -527,6 +541,9 @@ export default function AdminDashboardPage() {
     { id: "inventory", label: `Tồn kho (${inventory.length})`, icon: Boxes },
     { id: "transfer", label: "Chia hàng", icon: ArrowRightLeft },
     { id: "purchase", label: "Nhập hàng", icon: PackagePlus },
+    { id: "catalog", label: "Sản phẩm", icon: Package },
+    { id: "masterdata", label: "Masterdata", icon: Database },
+    { id: "recipes", label: "Công thức", icon: Martini },
     { id: "sales", label: "Báo cáo & Money Bag", icon: BarChart3 },
   ];
 
@@ -1174,6 +1191,12 @@ export default function AdminDashboardPage() {
             </form>
           </section>
         )}
+
+        {tab === "catalog" && <CatalogTab onUnauthorized={toLogin} />}
+
+        {tab === "masterdata" && <MasterdataTab onUnauthorized={toLogin} />}
+
+        {tab === "recipes" && <RecipesTab onUnauthorized={toLogin} />}
 
         {tab === "sales" && (
           <section className="mt-7">

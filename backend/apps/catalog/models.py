@@ -97,10 +97,12 @@ class Product(SoftDeleteModel):
     meta_description = models.TextField(null=True, blank=True)
     status = models.ForeignKey("catalog.ProductStatus", on_delete=models.SET_NULL, related_name="products", null=True, blank=True)
     is_featured = models.BooleanField(default=False)
+    is_active = models.BooleanField(default=True, db_index=True)
+    sort_order = models.IntegerField(default=0)
 
     class Meta:
         db_table = "products"
-        ordering = ['name']
+        ordering = ['sort_order', 'name']
         constraints = [
             models.CheckConstraint(condition=models.Q(alcohol_percentage__isnull=True) | models.Q(alcohol_percentage__gte=0, alcohol_percentage__lte=100), name="product_alcohol_percentage_range"),
         ]
@@ -140,6 +142,7 @@ class ProductVariant(SoftDeleteModel):
 class ProductImage(SoftDeleteModel):
     product_variant = models.ForeignKey("catalog.ProductVariant", on_delete=models.CASCADE, related_name="images", null=True, blank=True)
     image_url = models.TextField(null=True, blank=True)
+    image = models.FileField(upload_to="products/%Y/%m/", null=True, blank=True)
     title = models.CharField(max_length=255, null=True, blank=True)
     alt_text = models.CharField(max_length=255, null=True, blank=True)
     caption = models.TextField(null=True, blank=True)
@@ -156,3 +159,27 @@ class ProductType(LookupModel):
 
     class Meta:
         db_table = "product_types"
+
+
+class Recipe(SoftDeleteModel):
+    """Cocktail / serving recipe shown on the public site."""
+
+    name = models.CharField(max_length=200)
+    slug = models.CharField(max_length=255, unique=True)
+    description = models.TextField(null=True, blank=True)
+    ingredients = models.TextField(null=True, blank=True)
+    instructions = models.TextField(null=True, blank=True)
+    image_url = models.TextField(null=True, blank=True)
+    image = models.FileField(upload_to="recipes/%Y/%m/", null=True, blank=True)
+    is_active = models.BooleanField(default=True, db_index=True)
+    sort_order = models.IntegerField(default=0)
+    product = models.ForeignKey(
+        "catalog.Product", on_delete=models.SET_NULL,
+        related_name="recipes", null=True, blank=True)
+
+    class Meta:
+        db_table = "recipes"
+        ordering = ['sort_order', 'id']
+
+    def __str__(self):
+        return str(self.name)

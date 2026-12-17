@@ -11,10 +11,13 @@ export type ProductVariant = {
 };
 
 export type ProductImage = {
+  id?: number;
   image_url?: string;
   url?: string;
+  image?: string;
   alt_text?: string;
   is_thumbnail?: boolean;
+  display_order?: number;
 };
 
 export type Product = {
@@ -78,7 +81,11 @@ export async function apiFetch<T = unknown>(
 ): Promise<T> {
   const method = (init.method ?? "GET").toUpperCase();
   const headers = new Headers(init.headers);
-  if (init.body && !headers.has("Content-Type")) {
+  // FormData uploads must keep the browser-generated multipart boundary,
+  // so never force a JSON Content-Type on them.
+  const isFormData =
+    typeof FormData !== "undefined" && init.body instanceof FormData;
+  if (init.body && !isFormData && !headers.has("Content-Type")) {
     headers.set("Content-Type", "application/json");
   }
   if (!["GET", "HEAD", "OPTIONS"].includes(method)) {
@@ -117,6 +124,20 @@ export async function apiFetch<T = unknown>(
   return data as T;
 }
 
+/**
+ * Unwrap the backend envelope {success, message, data[, pagination]}.
+ * Bare payloads (no envelope) pass through unchanged.
+ */
+export function unwrapEnvelope<T = unknown>(data: unknown): T {
+  if (data && typeof data === "object" && !Array.isArray(data)) {
+    const obj = data as Record<string, unknown>;
+    if ("data" in obj && ("success" in obj || "message" in obj)) {
+      return obj.data as T;
+    }
+  }
+  return data as T;
+}
+
 /** Accepts a bare list, {results:[...]}, {data:[...]} or {items:[...]}. */
 export function asList<T>(data: unknown): T[] {
   if (Array.isArray(data)) return data as T[];
@@ -127,6 +148,24 @@ export function asList<T>(data: unknown): T[] {
     }
   }
   return [];
+}
+
+/**
+ * Turn a backend media path into a loadable URL. Absolute URLs pass through;
+ * relative backend paths ("/media/...", "media/...") get the API origin
+ * (API_BASE minus the trailing "/api", e.g. http://localhost:8000) prefixed.
+ * Other root-relative paths are frontend public assets and stay as-is.
+ */
+export function resolveMediaUrl(value: unknown): string {
+  if (!value || typeof value !== "string") return "";
+  const url = value.trim();
+  if (!url) return "";
+  if (/^(https?:|data:|blob:)/i.test(url) || url.startsWith("//")) return url;
+  const origin = API_BASE.replace(/\/api\/?$/, "");
+  if (url.startsWith("/media/") || url === "/media") return `${origin}${url}`;
+  if (url.startsWith("media/")) return `${origin}/${url}`;
+  if (url.startsWith("/")) return url;
+  return `${origin}/${url}`;
 }
 
 export function nameOf(value: Product["brand"]): string {

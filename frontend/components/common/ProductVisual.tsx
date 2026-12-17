@@ -1,7 +1,8 @@
 "use client";
 
+import { useState } from "react";
 import Image from "next/image";
-import { nameOf, type Product } from "@/lib/api";
+import { nameOf, resolveMediaUrl, type Product } from "@/lib/api";
 
 /**
  * Photorealistic product imagery approved by the shop owner.
@@ -69,19 +70,41 @@ export default function ProductVisual({
     },
   };
   const sizeStyle = volume ? sizeStyles[volume] : undefined;
+  // A real uploaded/linked photo (admin Catalog tab) always wins over the
+  // bundled artwork: the thumbnail-flagged image first, else images[0].
+  // Plain <img> on purpose: admin-entered URLs can be any domain and
+  // next.config has no remotePatterns, so next/image would reject them;
+  // relative backend paths ("/media/...") get the API origin prefixed.
+  const uploaded = product?.images?.find((i) => i.is_thumbnail) ?? product?.images?.[0];
+  const uploadedSrc = resolveMediaUrl(
+    uploaded?.image_url ?? uploaded?.url ?? uploaded?.image,
+  );
+  const [failedSrc, setFailedSrc] = useState<string | null>(null);
+  const showUploaded = uploadedSrc !== "" && failedSrc !== uploadedSrc;
   return (
     <div
       className={`relative isolate overflow-hidden bg-[#04170d] ${sizeStyle?.backdrop ?? ""} ${className}`}
       role="img"
       aria-label={label ?? `Hình ảnh ${productName}`}
     >
-      <Image
-        src={imageFor(productName, productCategory)}
-        alt=""
-        fill
-        sizes="(max-width: 640px) 100vw, (max-width: 1024px) 50vw, 33vw"
-        className={`object-contain p-2 transition ${tint} group-hover:scale-[1.03] duration-500 motion-reduce:transition-none motion-reduce:group-hover:scale-100`}
-      />
+      {showUploaded ? (
+        // eslint-disable-next-line @next/next/no-img-element -- arbitrary admin-entered image domains; see note above
+        <img
+          src={uploadedSrc}
+          alt=""
+          loading="lazy"
+          onError={() => setFailedSrc(uploadedSrc)}
+          className="absolute inset-0 h-full w-full object-contain p-2 transition duration-500 group-hover:scale-[1.03] motion-reduce:transition-none motion-reduce:group-hover:scale-100"
+        />
+      ) : (
+        <Image
+          src={imageFor(productName, productCategory)}
+          alt=""
+          fill
+          sizes="(max-width: 640px) 100vw, (max-width: 1024px) 50vw, 33vw"
+          className={`object-contain p-2 transition ${tint} group-hover:scale-[1.03] duration-500 motion-reduce:transition-none motion-reduce:group-hover:scale-100`}
+        />
+      )}
       {sizeStyle && (
         <span aria-hidden className={`pointer-events-none absolute inset-0 mix-blend-screen ${sizeStyle.wash}`} />
       )}

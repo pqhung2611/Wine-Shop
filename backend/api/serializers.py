@@ -6,7 +6,11 @@ from decimal import Decimal
 from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
 
-from apps.catalog.models import Brand, Category, Product, ProductImage, ProductVariant
+from apps.catalog.models import (
+    Brand, Category, Product, ProductImage, ProductVariant, Recipe, Unit,
+)
+from apps.purchase.models import Supplier
+from apps.warehouse.models import Warehouse
 from apps.inventory.models import StockAdjustment
 from apps.orders.models import Order, OrderItem
 from apps.customer.models import Customer
@@ -43,14 +47,39 @@ class BrandSerializer(serializers.ModelSerializer):
                   "founded_year", "is_featured", "is_active"]
 
 
+def _file_url(serializer, obj):
+    """Absolute (when a request is in context) URL of an uploaded file."""
+    image = getattr(obj, "image", None)
+    if not image:
+        return None
+    try:
+        url = image.url
+    except ValueError:
+        return None
+    request = serializer.context.get("request") if serializer.context else None
+    return request.build_absolute_uri(url) if request is not None else url
+
+
 class ProductImageSerializer(serializers.ModelSerializer):
     image_type_code = serializers.CharField(
         source="image_type.code", read_only=True, default=None)
+    # Uploaded file wins over the legacy external image_url.
+    image_url = serializers.SerializerMethodField()
+    image_file_url = serializers.SerializerMethodField()
 
     class Meta:
         model = ProductImage
-        fields = ["id", "product_variant_id", "image_url", "title", "alt_text",
-                  "caption", "image_type_code", "display_order", "is_thumbnail"]
+        fields = ["id", "product_variant_id", "image_url", "image_file_url",
+                  "title", "alt_text", "caption", "image_type_code",
+                  "display_order", "is_thumbnail"]
+
+    @extend_schema_field(serializers.CharField(allow_null=True))
+    def get_image_url(self, obj):
+        return _file_url(self, obj) or obj.image_url
+
+    @extend_schema_field(serializers.CharField(allow_null=True))
+    def get_image_file_url(self, obj):
+        return _file_url(self, obj)
 
 
 class ProductVariantSerializer(serializers.ModelSerializer):
@@ -85,7 +114,8 @@ class ProductSerializer(serializers.ModelSerializer):
                   "slug", "short_description", "description",
                   "origin_country_id", "origin_country_code",
                   "alcohol_percentage", "meta_title", "meta_description",
-                  "status_code", "is_featured", "variants", "images"]
+                  "status_code", "is_featured", "is_active", "sort_order",
+                  "variants", "images"]
 
     @extend_schema_field(ProductImageSerializer(many=True))
     def get_images(self, obj):
@@ -93,7 +123,23 @@ class ProductSerializer(serializers.ModelSerializer):
         for variant in obj.variants.all():
             images.extend(variant.images.all())
         images.sort(key=lambda i: (not i.is_thumbnail, i.display_order, i.id))
-        return ProductImageSerializer(images, many=True).data
+        return ProductImageSerializer(images, many=True,
+                                      context=self.context).data
+
+
+class AdminProductVariantSerializer(ProductVariantSerializer):
+    """Staff-only variant shape — cost_price must not leak publicly."""
+
+    class Meta(ProductVariantSerializer.Meta):
+        fields = ["id", "product_id", "sku", "barcode", "volume_ml",
+                  "unit_id", "unit_code", "unit_name", "cost_price",
+                  "sale_price", "compare_price", "weight_gram",
+                  "stock_alert", "is_track_inventory", "is_default",
+                  "status_code", "sort_order", "is_active", "images"]
+
+
+class AdminProductSerializer(ProductSerializer):
+    variants = AdminProductVariantSerializer(many=True, read_only=True)
 
 
 class OrderItemSerializer(serializers.ModelSerializer):
@@ -631,3 +677,56 @@ class RedeemPointsSerializer(serializers.Serializer):
                                         required=False,
                                         default=Decimal("1"))
     note = serializers.CharField(required=False, allow_blank=True)
+
+
+class RecipeSerializer(serializers.ModelSerializer):
+    image_url = serializers.SerializerMethodField()
+    image_file_url = serializers.SerializerMethodField()
+    product_slug = serializers.CharField(source="product.slug",
+                                         read_only=True, default=None)
+    product_name = serializers.CharField(source="product.name",
+                                         read_only=True, default=None)
+
+    class Meta:
+        model = Recipe
+        fields = ["id", "name", "slug", "description", "ingredients",
+                  "instructions", "image_url", "image_file_url",
+                  "is_active", "sort_order", "product_id", "product_slug",
+                  "product_name"]
+
+    @extend_schema_field(serializers.CharField(allow_null=True))
+    def get_image_url(self, obj):
+        return _file_url(self, obj) or obj.image_url
+
+    @extend_schema_field(serializers.CharField(allow_null=True))
+    def get_image_file_url(self, obj):
+        return _file_url(self, obj)
+
+
+class UnitSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = Unit
+        fields = ["id", "code", "name", "description", "sort_order",
+                  "is_active"]
+
+
+class WarehouseSerializer(serializers.ModelSerializer):
+    code = serializers.CharField(source="warehouse_code", read_only=True)
+    name = serializers.CharField(source="warehouse_name", read_only=True)
+
+    class Meta:
+        model = Warehouse
+        fields = ["id", "warehouse_code", "warehouse_name", "code", "name",
+                  "manager_staff_id", "phone", "address", "description",
+                  "is_active"]
+
+
+class SupplierSerializer(serializers.ModelSerializer):
+    code = serializers.CharField(source="supplier_code", read_only=True)
+    name = serializers.CharField(source="supplier_name", read_only=True)
+
+    class Meta:
+        model = Supplier
+        fields = ["id", "supplier_code", "supplier_name", "code", "name",
+                  "supplier_type_id", "contact_name", "phone", "email",
+                  "address", "tax_code", "note", "is_active"]

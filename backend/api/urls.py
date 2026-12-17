@@ -2,7 +2,7 @@ from django.urls import path
 from drf_spectacular.views import SpectacularAPIView, SpectacularSwaggerView
 from rest_framework.permissions import IsAdminUser
 
-from api import views
+from api import admin_crud, views
 
 urlpatterns = [
     path("health/", views.HealthView.as_view(), name="health"),
@@ -12,6 +12,10 @@ urlpatterns = [
     path("products/", views.ProductListView.as_view(), name="product-list"),
     path("products/<slug:slug>/", views.ProductDetailView.as_view(),
          name="product-detail"),
+    path("recipes/", admin_crud.PublicRecipeListView.as_view(),
+         name="recipe-list"),
+    path("recipes/<slug:slug>/", admin_crud.PublicRecipeDetailView.as_view(),
+         name="recipe-detail"),
     # Public order creation (POST only)
     path("orders/", views.PublicOrderCreateView.as_view(), name="order-create"),
     # Session auth
@@ -20,6 +24,28 @@ urlpatterns = [
     path("auth/logout/", views.LogoutView.as_view(), name="auth-logout"),
     path("auth/me/", views.MeView.as_view(), name="auth-me"),
     # Staff admin
+    path("admin/products/", admin_crud.AdminProductListCreateView.as_view(),
+         name="admin-product-list-create"),
+    path("admin/products/<int:pk>/",
+         admin_crud.AdminProductDetailView.as_view(),
+         name="admin-product-detail"),
+    path("admin/products/<int:pk>/images/",
+         admin_crud.AdminProductImageUploadView.as_view(),
+         name="admin-product-image-upload"),
+    path("admin/product-images/<int:pk>/",
+         admin_crud.AdminProductImageDetailView.as_view(),
+         name="admin-product-image-detail"),
+    path("admin/masterdata/<str:kind>/",
+         admin_crud.AdminMasterdataListCreateView.as_view(),
+         name="admin-masterdata-list-create"),
+    path("admin/masterdata/<str:kind>/<int:pk>/",
+         admin_crud.AdminMasterdataDetailView.as_view(),
+         name="admin-masterdata-detail"),
+    path("admin/recipes/", admin_crud.AdminRecipeListCreateView.as_view(),
+         name="admin-recipe-list-create"),
+    path("admin/recipes/<int:pk>/",
+         admin_crud.AdminRecipeDetailView.as_view(),
+         name="admin-recipe-detail"),
     path("admin/orders/", views.AdminOrderListView.as_view(),
          name="admin-order-list"),
     path("admin/orders/<int:pk>/", views.AdminOrderDetailView.as_view(),

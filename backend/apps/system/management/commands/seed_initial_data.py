@@ -18,7 +18,7 @@ from django.utils import timezone
 
 from apps.catalog.models import (
     Brand, Category, Country, ImageType, Product, ProductImage,
-    ProductStatus, ProductType, ProductVariant, Unit,
+    ProductStatus, ProductType, ProductVariant, Recipe, Unit,
 )
 from apps.combo.models import ComboItem
 from apps.customer.models import (
@@ -155,13 +155,49 @@ STAFF_WAREHOUSES = [
 ]
 
 CATEGORIES = [
-    # (code, name, slug)
-    ("JAGERMEISTER", "Jagermeister", "jagermeister"),
-    ("GIFT_BOX", "Gift Box", "gift-box"),
-    ("COMBO", "Combo", "combo"),
-    ("SPECIAL", "Special", "special"),
-    ("MIX", "Mix", "mix"),
-    ("ACCESSORIES", "Accessories", "accessories"),
+    # (code, name, slug, parent_code or None)
+    ("JAGERMEISTER", "Jagermeister", "jagermeister", None),
+    ("JAGER_REGULAR", "Bản thường", "jager-regular", "JAGERMEISTER"),
+    ("SPECIAL", "Special", "special", "JAGERMEISTER"),
+    ("COMBO", "Combo", "combo", "JAGERMEISTER"),
+    ("GIFT_BOX", "Gift Box", "gift-box", "JAGERMEISTER"),
+    ("ACCESSORIES", "Accessories", "accessories", "JAGERMEISTER"),
+    ("GIN", "Gin", "gin", None),
+    ("WHISKY", "Whisky", "whisky", None),
+    ("LIQUEUR", "Cream / Liqueur", "liqueur", None),
+    ("MIXER", "Mixer", "mixer", None),
+    ("OTHER", "Khác", "other", None),
+]
+
+# (slug, name, description, ingredients, instructions) — get_or_create by
+# slug on re-seed, so admin edits to a recipe survive.
+RECIPES = [
+    ("jagermeister-shot-lanh-18c", "Jagermeister Shot lạnh -18°C",
+     "Cách uống nguyên bản: Jagermeister ướp thật lạnh, uống shot gọn.",
+     "Jagermeister (ướp lạnh ở -18°C)\nLy shot ướp lạnh",
+     "1. Để chai Jagermeister trong ngăn đá ít nhất vài giờ cho tới -18°C.\n"
+     "2. Ướp lạnh ly shot.\n"
+     "3. Rót đầy ly và uống ngay khi còn lạnh sâu."),
+    ("jager-bomb", "Jager Bomb",
+     "Jagermeister thả vào Red Bull — combo tiệc kinh điển.",
+     "40ml Jagermeister\n150ml Red Bull (1 lon)\nĐá viên",
+     "1. Rót Red Bull vào ly lớn, thêm đá.\n"
+     "2. Rót Jagermeister vào ly shot.\n"
+     "3. Thả ly shot vào ly Red Bull và uống ngay."),
+    ("jager-mule", "Jager Mule",
+     "Jagermeister, ginger beer và chanh — cay nồng, sảng khoái.",
+     "50ml Jagermeister\n150ml ginger beer\n15ml nước cốt chanh\n"
+     "Đá viên\nLát chanh hoặc gừng tươi để trang trí",
+     "1. Cho đá vào ly/ly đồng (copper mug).\n"
+     "2. Rót Jagermeister và nước cốt chanh.\n"
+     "3. Thêm ginger beer, khuấy nhẹ và trang trí."),
+    ("jager-soda-chanh", "Jagermeister Soda Chanh",
+     "Jagermeister pha soda và chanh — nhẹ, dễ uống, hợp mọi buổi chill.",
+     "50ml Jagermeister\n150ml soda\n15ml nước cốt chanh\n"
+     "Đá viên\nLát chanh để trang trí",
+     "1. Cho đá vào ly cao.\n"
+     "2. Rót Jagermeister và nước cốt chanh.\n"
+     "3. Thêm soda, khuấy nhẹ và trang trí lát chanh."),
 ]
 
 BRANDS = {
@@ -209,7 +245,7 @@ def _single(category, brand, code, name, slug, sku, price, volume=None,
 
 MENU = [
     # --- Jagermeister ---------------------------------------------------
-    _item("JAGERMEISTER", "JAGERMEISTER", "JAGERMEISTER", "Jagermeister",
+    _item("JAGER_REGULAR", "JAGERMEISTER", "JAGERMEISTER", "Jagermeister",
           "jagermeister",
           [("JAGER-20", 20, "BOTTLE", 55000, False),
            ("JAGER-200-LIMITED", 200, "BOTTLE", 290000, False),
@@ -230,22 +266,22 @@ MENU = [
            ("ACC-VOI-BAC", None, "PIECE", 70000, False),
            ("ACC-VOI-DEN", None, "PIECE", 70000, False)],
           description="Vòi rót đầu hươu — 3 màu: vàng, bạc, đen."),
-    # --- Mix --------------------------------------------------------------
-    _single("MIX", "HOLE", "STARTER-PACK",
+    # --- Mixer & other spirits --------------------------------------------------------------
+    _single("MIXER", "HOLE", "STARTER-PACK",
             "Starter Pack (Jager 20ml + Red Bull)", "starter-pack",
             "MIX-STARTER-PACK", 69000, unit="PIECE",
             components=["JAGER-20", "MIX-RED-BULL"]),
-    _single("MIX", "RED_BULL", "RED-BULL", "Red Bull", "red-bull",
+    _single("MIXER", "RED_BULL", "RED-BULL", "Red Bull", "red-bull",
             "MIX-RED-BULL", 15000, unit="CAN"),
-    _single("MIX", "BAILEYS", "BAILEYS", "Baileys", "baileys",
+    _single("LIQUEUR", "BAILEYS", "BAILEYS", "Baileys", "baileys",
             "MIX-BAILEYS", 550000),
-    _single("MIX", "MALIBU", "MALIBU", "Malibu", "malibu",
+    _single("LIQUEUR", "MALIBU", "MALIBU", "Malibu", "malibu",
             "MIX-MALIBU", 450000),
-    _single("MIX", "GORDON", "GIN-GORDON", "Gin Gordon", "gin-gordon",
+    _single("GIN", "GORDON", "GIN-GORDON", "Gin Gordon", "gin-gordon",
             "MIX-GIN-GORDON", 400000),
-    _single("MIX", "BOMBAY", "GIN-BOMBAY", "Gin Bombay", "gin-bombay",
+    _single("GIN", "BOMBAY", "GIN-BOMBAY", "Gin Bombay", "gin-bombay",
             "MIX-GIN-BOMBAY", 450000),
-    _single("MIX", "JACK_DANIEL", "JACK-DANIEL-NO7", "Jack Daniel No7",
+    _single("WHISKY", "JACK_DANIEL", "JACK-DANIEL-NO7", "Jack Daniel No7",
             "jack-daniel-no7", "MIX-JACK-DANIEL-NO7", 600000),
     # --- Special ----------------------------------------------------------
     _single("SPECIAL", "YEGO", "YEGO-HUNTER-700", "Yego Hunter 700ml",
@@ -424,10 +460,12 @@ class Command(BaseCommand):
         countries = {c.code: c for c in Country.objects.all()}
 
         categories = {}
-        for index, (code, name, slug) in enumerate(CATEGORIES):
+        for index, (code, name, slug, parent_code) in enumerate(CATEGORIES):
             categories[code], _ = Category.objects.update_or_create(
                 code=code,
                 defaults={"name": name, "slug": slug, "sort_order": index,
+                          "parent": (categories[parent_code]
+                                     if parent_code else None),
                           "is_active": True, "deleted_at": None,
                           "deleted_by": None})
 
@@ -443,7 +481,7 @@ class Command(BaseCommand):
 
         variants_by_sku = {}
         combo_links = []  # (combo_variant, [component_sku, ...])
-        for item in MENU:
+        for menu_index, item in enumerate(MENU):
             description = item["description"]
             if item["components"]:
                 labels = [COMPONENT_LABELS.get(sku, sku)
@@ -462,14 +500,16 @@ class Command(BaseCommand):
                                        if item["origin"] else None),
                     "alcohol_percentage": item["alcohol"],
                     "status": active, "is_featured": item["featured"],
+                    "is_active": True, "sort_order": menu_index,
                 })
             if not created:
                 # Repair the old placeholder sample row (and structural
                 # fields) without clobbering later admin edits.
                 updates = {}
-                if product.category_id != categories[item["category"]].id and (
-                        item["code"] == "JAGERMEISTER"
-                        or product.category.code in ("SPIRITS", "LIQUEUR")):
+                # Category is structural: always refresh it for seed
+                # products (e.g. MIX -> GIN/WHISKY/LIQUEUR/MIXER) without
+                # touching admin-edited price/description/name.
+                if product.category_id != categories[item["category"]].id:
                     updates["category"] = categories[item["category"]]
                 if product.brand_id != brands[item["brand"]].id and (
                         item["code"] == "JAGERMEISTER"):
@@ -566,12 +606,23 @@ class Command(BaseCommand):
 
         # Retire the old placeholder sample categories once empty of
         # active products (the Jagermeister product moved categories).
-        for code in ("SPIRITS", "LIQUEUR"):
+        for code in ("SPIRITS", "MIX"):
             old = Category.objects.filter(code=code).first()
             if old and not Product.objects.filter(
                     category=old, deleted_at__isnull=True,
                     status__code="ACTIVE").exists():
                 Category.objects.filter(pk=old.pk).update(is_active=False)
+
+        jagermeister = Product.objects.filter(code="JAGERMEISTER").first()
+        for index, (slug, name, description, ingredients,
+                    instructions) in enumerate(RECIPES):
+            Recipe.objects.get_or_create(
+                slug=slug,
+                defaults={"name": name, "description": description,
+                          "ingredients": ingredients,
+                          "instructions": instructions,
+                          "product": jagermeister, "is_active": True,
+                          "sort_order": index})
 
         Supplier.objects.get_or_create(
             supplier_code="SUP0001",
@@ -580,4 +631,5 @@ class Command(BaseCommand):
         return {"categories": len(CATEGORIES), "brands": len(BRANDS),
                 "products": len(MENU),
                 "product_variants": len(variants_by_sku),
-                "combo_items": combo_item_count, "suppliers": 1}
+                "combo_items": combo_item_count, "recipes": len(RECIPES),
+                "suppliers": 1}

@@ -23,6 +23,7 @@ EXPECTED_TABLES = {
     "staff_statuses", "staffs", "user_statuses", "users", "login_histories",
     "system_modules", "audit_logs", "setting_groups", "system_settings",
     "money_bag_transactions",  # documented deviation, see docs/excel-mapping.md
+    "recipes",
 }
 
 
@@ -33,7 +34,7 @@ class ModelCoverageTests(TestCase):
                         "system", "audit"}
         tables = {m._meta.db_table for m in apps.get_models()
                   if m._meta.app_label in local_labels}
-        self.assertEqual(len(EXPECTED_TABLES), 53)
+        self.assertEqual(len(EXPECTED_TABLES), 54)
         self.assertEqual(tables, EXPECTED_TABLES)
 
     def test_user_password_column_is_password_hash(self):
@@ -70,7 +71,7 @@ class PublicCatalogTests(TestCase):
         self.assertEqual(response.data["pagination"]["total_records"], 33)
         product = next(p for p in products if p["slug"] == "jagermeister")
         self.assertEqual(product["brand_code"], "JAGERMEISTER")
-        self.assertEqual(product["category_code"], "JAGERMEISTER")
+        self.assertEqual(product["category_code"], "JAGER_REGULAR")
         skus = {v["sku"] for v in product["variants"]}
         self.assertEqual(skus, {"JAGER-20", "JAGER-200-LIMITED", "JAGER-700", "JAGER-1000"})
         self.assertTrue(product["images"])
@@ -79,8 +80,9 @@ class PublicCatalogTests(TestCase):
         self.assertEqual(
             set(Category.objects.filter(is_active=True)
                 .values_list("name", flat=True)),
-            {"Jagermeister", "Gift Box", "Combo", "Special", "Mix",
-             "Accessories"})
+            {"Jagermeister", "Bản thường", "Gift Box", "Combo", "Special",
+             "Accessories", "Gin", "Whisky", "Cream / Liqueur", "Mixer",
+             "Khác"})
         prices = {v.sku: str(v.sale_price)
                   for v in ProductVariant.objects.all()}
         expected = {
