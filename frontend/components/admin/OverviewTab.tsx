@@ -29,6 +29,9 @@ export type AdminTabId =
   | "masterdata"
   | "recipes"
   | "batch"
+  | "batches"
+  | "lots"
+  | "adjustments"
   | "sales";
 
 function asRow(value: unknown): Row {

@@ -784,6 +784,7 @@ class PurchaseCreateSerializer(serializers.Serializer):
                                              allow_blank=True)
     purchase_batch = serializers.CharField(max_length=50, required=False,
                                            allow_blank=True)
+    restock_lot_id = serializers.IntegerField(required=False, allow_null=True)
     items = PurchaseItemInputSerializer(many=True)
     status_code = serializers.CharField(max_length=30, required=False)
     batch_code = serializers.CharField(max_length=50, required=False,
@@ -856,7 +857,7 @@ class PurchaseSerializer(serializers.ModelSerializer):
                   "supplier_name_snapshot", "warehouse_name_snapshot",
                   "purchase_date", "received_date", "total_amount",
                   "product_subtotal", "discount_amount", "total_quantity",
-                  "batch_code", "cash_returned_at", "is_cash_returned",
+                  "batch_code", "restock_lot_id", "cash_returned_at", "is_cash_returned",
                   "note", "created_at", "items"]
 
     @extend_schema_field(serializers.ListField(child=serializers.DictField()))
@@ -1084,6 +1085,7 @@ class PurchaseUpdateSerializer(serializers.Serializer):
                                        allow_blank=True, allow_null=True)
     batch = serializers.CharField(max_length=50, required=False,
                                   allow_blank=True)
+    restock_lot_id = serializers.IntegerField(required=False, allow_null=True)
     note = serializers.CharField(required=False, allow_blank=True,
                                  allow_null=True)
     is_cash_returned = serializers.BooleanField(required=False)

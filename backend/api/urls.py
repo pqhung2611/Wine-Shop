@@ -2,7 +2,7 @@ from django.urls import path
 from drf_spectacular.views import SpectacularAPIView, SpectacularSwaggerView
 from rest_framework.permissions import IsAdminUser
 
-from api import admin_crud, bundles, operations, views
+from api import admin_crud, batches, bundles, operations, views
 
 urlpatterns = [
     path("health/", views.HealthView.as_view(), name="health"),
@@ -108,6 +108,21 @@ urlpatterns = [
     path("admin/reports/staff-money/",
          views.AdminStaffMoneyReportView.as_view(),
          name="admin-staff-money-report"),
+    path("admin/batches/", batches.AdminBatchListView.as_view(),
+         name="admin-batches"),
+    path("admin/batches/<str:code>/close/",
+         batches.AdminBatchCloseView.as_view(), name="admin-batch-close"),
+    path("admin/restock-lots/", batches.AdminRestockLotListView.as_view(),
+         name="admin-restock-lots"),
+    path("admin/restock-lots/<int:pk>/advance/",
+         batches.AdminRestockLotAdvanceView.as_view(),
+         name="admin-restock-lot-advance"),
+    path("admin/restock-contributions/<int:pk>/",
+         batches.AdminRestockContributionPayView.as_view(),
+         name="admin-restock-contribution-pay"),
+    path("admin/adjustment-slips/",
+         batches.AdminAdjustmentSlipListCreateView.as_view(),
+         name="admin-adjustment-slips"),
     path("admin/reports/batch-settlement/",
          operations.AdminBatchSettlementView.as_view(),
          name="admin-batch-settlement-report"),

@@ -187,6 +187,7 @@ type PurchaseDraft = {
   warehouseId: string;
   importer: string;
   batch: string;
+  restockLotId: string;
   discount: string;
   note: string;
   lines: PurchaseLine[];
@@ -206,6 +207,7 @@ const emptyPurchaseDraft = (batch = ""): PurchaseDraft => ({
   warehouseId: "",
   importer: "",
   batch,
+  restockLotId: "",
   discount: "",
   note: "",
   lines: [newPurchaseLine()],
@@ -226,6 +228,7 @@ function draftFromPurchase(row: Row, staff: StaffMember[]): PurchaseDraft {
     warehouseId: warehouseId ? String(warehouseId) : "",
     importer: importerNameOf(row),
     batch: batchCodeOf(row) === "—" ? "" : batchCodeOf(row),
+    restockLotId: row.restock_lot_id ? String(row.restock_lot_id) : "",
     discount: discount === undefined ? "" : String(Math.round(toNumber(discount))),
     note: String(pick(row, ["note", "internal_note"]) ?? ""),
     lines:
@@ -322,6 +325,11 @@ function buildPurchaseBody(
       : editing
         ? { batch_code: "", purchase_batch: "" }
         : {}),
+    ...(draft.restockLotId
+      ? { restock_lot_id: Number(draft.restockLotId) }
+      : editing
+        ? { restock_lot_id: null }
+        : {}),
     ...(draft.importer
       ? {
           imported_by_name: draft.importer,
@@ -357,6 +365,12 @@ function PurchaseForm({
     (sum, l) => sum + (parseAmount(l.quantity) ?? 0),
     0,
   );
+  const [lots, setLots] = useState<Row[]>([]);
+  useEffect(() => {
+    apiFetch<unknown>("/admin/restock-lots/")
+      .then((res) => { const d = unwrapEnvelope(res); setLots(Array.isArray(d) ? (d as Row[]) : []); })
+      .catch(() => setLots([]));
+  }, []);
   const warehouseKnown = staff.some(
     (s) => s.warehouseId !== null && String(s.warehouseId) === draft.warehouseId,
   );
@@ -430,6 +444,17 @@ function PurchaseForm({
             placeholder="Đợt hiện tại"
             className={`${inputCls} mt-1.5`}
           />
+        </label>
+        <label className={labelCls}>
+          Lô nhập hàng (quỹ, không tính vào đợt bán)
+          <select value={draft.restockLotId} onChange={(e) => set({ restockLotId: e.target.value })} className={`${inputCls} mt-1.5`}>
+            <option value="">— Không, nhập theo đợt bán —</option>
+            {lots.map((l) => (
+              <option key={String(l.id)} value={String(l.id)}>
+                Lô {String(l.code)} · đợt {String(l.source_batch_code)} · {formatVND(l.planned_amount ?? 0)}
+              </option>
+            ))}
+          </select>
         </label>
         <label className={labelCls}>
           Chiết khấu (VNĐ)

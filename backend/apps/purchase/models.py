@@ -53,6 +53,7 @@ class Purchase(SoftDeleteModel):
     total_amount = models.DecimalField(max_digits=14, decimal_places=2, default=0)
     # Deviations (Excel purchases): đợt nhập hàng + 'đã chuyển lại' flag.
     batch_code = models.CharField(max_length=50, null=True, blank=True, db_index=True)
+    restock_lot = models.ForeignKey("system.RestockLot", on_delete=models.SET_NULL, related_name="purchases", null=True, blank=True)
     cash_returned_at = models.DateTimeField(null=True, blank=True)
     note = models.TextField(null=True, blank=True)
     is_active = models.BooleanField(default=True)

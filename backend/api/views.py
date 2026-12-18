@@ -23,7 +23,7 @@ from rest_framework.throttling import ScopedRateThrottle
 from drf_spectacular.utils import extend_schema
 from rest_framework.views import APIView
 
-from api import querying, services
+from api import batches, querying, services
 from api.serializers import (
     AdjustmentCreateSerializer,
     TransferSerializer,
@@ -60,7 +60,7 @@ from apps.purchase.models import Purchase, PurchaseItem, PurchaseStatus, Supplie
 from apps.staff.models import Staff
 from apps.users.models import LoginHistory
 from apps.audit.models import AuditLog
-from apps.system.models import MoneyBagTransaction
+from apps.system.models import MoneyBagTransaction, RestockLot
 from apps.transfer.models import Transfer, TransferItem, TransferReason, TransferStatus
 from apps.warehouse.models import Warehouse, WarehouseInventory
 from shared.pagination.pagination import StandardPagination
@@ -465,6 +465,7 @@ class PublicOrderCreateView(APIView):
                     shipping_fee=Decimal("0"),
                     order_total=subtotal,
                     customer_note=data.get("customer_note") or None,
+                    batch_code=batches.current_batch_code(),
                 )
                 OrderItem.objects.bulk_create([
                     OrderItem(
@@ -728,6 +729,11 @@ class AdminOrderListView(APIView):
                     errors={"customer_id": "Customer not found."},
                     status_code=status.HTTP_400_BAD_REQUEST)
 
+        batch_code, batch_error = batches.resolve_batch_code(
+            data.get("batch_code"))
+        if batch_error:
+            return batch_error
+        data["batch_code"] = batch_code
         try:
             lines, subtotal, line_discounts = build_order_lines(
                 data["items"], variants, allow_price_override=True)
@@ -832,9 +838,14 @@ class AdminOrderDetailView(APIView):
         batch, sale/cash staff and notes stay editable.
         """
         order = self._order(pk)
+        if batches.batch_is_closed(order.batch_code):
+            return batches.closed_batch_error(order.batch_code)
         serializer = AdminOrderUpdateSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         data = serializer.validated_data
+        requested_batch = data.get("batch_code") or data.get("batch")
+        if requested_batch and batches.batch_is_closed(requested_batch):
+            return batches.closed_batch_error(requested_batch)
 
         current_code = order.order_status.code
         current = services.normalize_status_code(current_code)
@@ -1449,6 +1460,23 @@ class AdminPurchaseListCreateView(APIView):
         except services.BundleConfigurationError as exc:
             return bundle_configuration_response(exc)
 
+        restock_lot = None
+        if data.get("restock_lot_id"):
+            restock_lot = RestockLot.objects.filter(
+                pk=data["restock_lot_id"], deleted_at__isnull=True).first()
+            if restock_lot is None:
+                return ApiResponse.error(
+                    message="Lô nhập hàng không tồn tại.",
+                    errors={"restock_lot_id": "Not found."},
+                    status_code=status.HTTP_400_BAD_REQUEST)
+            # Fund purchase: not a sales-batch purchase cost.
+            purchase_batch_code = batches.current_batch_code()
+        else:
+            purchase_batch_code, batch_error = batches.resolve_batch_code(
+                data.get("batch_code") or data.get("batch")
+                or data.get("purchase_batch"))
+            if batch_error:
+                return batch_error
         with transaction.atomic():
             purchase_status = services.get_or_create_lookup(
                 PurchaseStatus, data.get("status_code") or "RECEIVED",
@@ -1492,8 +1520,8 @@ class AdminPurchaseListCreateView(APIView):
                 purchase_date=data.get("purchase_date") or now,
                 received_date=data.get("received_date") or now,
                 total_amount=services.money(total),
-                batch_code=(data.get("batch_code") or data.get("batch")
-                            or data.get("purchase_batch") or None),
+                batch_code=purchase_batch_code,
+                restock_lot=restock_lot,
                 cash_returned_at=now if cash_returned else None,
                 note=data.get("note") or None,
                 created_by=request.user, updated_by=request.user,
@@ -1524,6 +1552,21 @@ class AdminPurchaseListCreateView(APIView):
                     note="; ".join(entry["notes"]) or None)
             purchase.inventory_transaction = txn
             purchase.save(update_fields=["inventory_transaction", "updated_at"])
+            if restock_lot is not None:
+                paid = restock_lot.contributions.filter(
+                    deleted_at__isnull=True).aggregate(
+                    t=Sum("amount_paid"))["t"] or Decimal("0")
+                shortfall = max(restock_lot.planned_amount - paid,
+                                Decimal("0"))
+                rows = list(restock_lot.contributions.filter(
+                    deleted_at__isnull=True))
+                if shortfall and rows:
+                    per_person = services.money(shortfall / len(rows))
+                    for row in rows:
+                        row.advance_due = per_person
+                        row.save(update_fields=["advance_due", "updated_at"])
+                restock_lot.status = "PURCHASED"
+                restock_lot.save(update_fields=["status", "updated_at"])
 
         purchase = Purchase.objects.select_related(
             "purchase_status", "supplier", "warehouse", "purchase_staff") \
@@ -1572,10 +1615,16 @@ class AdminPurchaseDetailView(APIView):
         without discount_amount keeps the previous order-level
         discount.
         """
-        self._purchase(pk)  # 404 before validating the body
+        existing = self._purchase(pk)  # 404 before validating
+        if batches.batch_is_closed(existing.batch_code) \
+                and existing.restock_lot_id is None:
+            return batches.closed_batch_error(existing.batch_code)
         serializer = PurchaseUpdateSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         data = serializer.validated_data
+        requested_batch = data.get("batch_code") or data.get("batch")
+        if requested_batch and batches.batch_is_closed(requested_batch):
+            return batches.closed_batch_error(requested_batch)
         try:
             with transaction.atomic():
                 purchase = get_object_or_404(
@@ -1736,6 +1785,8 @@ class AdminPurchaseDetailView(APIView):
                 if "batch_code" in data or "batch" in data:
                     purchase.batch_code = (data.get("batch_code")
                                            or data.get("batch") or None)
+                if "restock_lot_id" in data:
+                    purchase.restock_lot_id = data["restock_lot_id"]
                 if "note" in data:
                     purchase.note = data["note"] or None
                 if "purchase_staff_id" in data:
@@ -2609,6 +2660,9 @@ class AdminMoneyBagListCreateView(APIView):
         serializer = MoneyBagCreateSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         data = serializer.validated_data
+        if data.get("batch_code") and batches.batch_is_closed(
+                data["batch_code"]):
+            return batches.closed_batch_error(data["batch_code"])
         for field in ("from_staff_id", "to_staff_id"):
             if data.get(field):
                 get_object_or_404(Staff, pk=data[field],

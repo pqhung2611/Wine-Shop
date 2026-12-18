@@ -28,7 +28,7 @@ from django.db.models import Count, Prefetch, Q, Sum
 from rest_framework import serializers, status
 from rest_framework.views import APIView
 
-from api import querying, services
+from api import batches, querying, services
 from api.serializers import BatchOptionSerializer, InventoryHistorySerializer
 from api.views import apply_category_filter
 from apps.catalog.models import ProductVariant
@@ -36,7 +36,7 @@ from apps.inventory.models import InventoryTransactionItem
 from apps.orders.models import Order
 from apps.purchase.models import Purchase
 from apps.staff.models import Staff
-from apps.system.models import MoneyBagTransaction
+from apps.system.models import AdjustmentSlip, MoneyBagTransaction
 from apps.warehouse.models import Warehouse, WarehouseInventory
 from shared.pagination.pagination import StandardPagination
 from shared.permissions.permissions import IsStaff
@@ -301,6 +301,11 @@ def batch_options():
             "orders_count": row["orders_count"],
             "completed_orders_count": row["completed_orders_count"],
         }
+    from apps.system.models import SalesBatch
+    for b in SalesBatch.objects.filter(deleted_at__isnull=True):
+        rows.setdefault(b.code, {"batch_code": b.code, "orders_count": 0,
+                                 "completed_orders_count": 0})
+        rows[b.code]["status"] = b.status
     for model in (Purchase, MoneyBagTransaction):
         codes = (model.objects.filter(
             deleted_at__isnull=True, batch_code__isnull=False)
@@ -326,16 +331,7 @@ def batch_options():
 
 
 def current_batch_code():
-    """Largest numeric đợt across orders + purchases (Đợt nhập luôn
-    bằng Đợt bán hiện tại); "1" when nothing exists yet."""
-    codes = []
-    for model in (Order, Purchase):
-        codes += list(model.objects.filter(
-            deleted_at__isnull=True, batch_code__isnull=False)
-            .exclude(batch_code="")
-            .values_list("batch_code", flat=True).distinct())
-    numeric = [int(c) for c in codes if str(c).strip().isdigit()]
-    return str(max(numeric)) if numeric else "1"
+    return batches.current_batch_code()
 
 
 class AdminOrderBatchesView(APIView):
@@ -382,7 +378,8 @@ class AdminBatchSettlementView(APIView):
                 order_status__code__in=["COMPLETED", "DELIVERED"])
             purchases = Purchase.objects.filter(
                 deleted_at__isnull=True, is_active=True,
-                batch_code=purchase_batch_code).exclude(
+                batch_code=purchase_batch_code,
+                restock_lot__isnull=True).exclude(
                 purchase_status__code="CANCELLED")
             transfers = MoneyBagTransaction.objects.filter(
                 deleted_at__isnull=True, is_active=True,
@@ -412,6 +409,11 @@ class AdminBatchSettlementView(APIView):
         delivered = per_staff(orders, "delivery_staff_id")
         bought = per_staff(purchases, "purchase_staff_id", "total_amount")
         transferred = per_staff(transfers, "from_staff_id", "amount")
+        adjusted = per_staff(
+            AdjustmentSlip.objects.filter(
+                deleted_at__isnull=True, is_active=True,
+                batch_code=batch_code) if batch_code
+            else AdjustmentSlip.objects.none(), "staff_id", "amount")
 
         staff_rows = []
         for member in staff:
@@ -420,8 +422,10 @@ class AdminBatchSettlementView(APIView):
             _, purchase_amount = bought.get(member.id, (0, Decimal("0")))
             _, fund_transferred = transferred.get(
                 member.id, (0, Decimal("0")))
+            _, adjustment_amount = adjusted.get(
+                member.id, (0, Decimal("0")))
             settlement_due = (money_held - purchase_amount - profit_share
-                              - fund_transferred)
+                              - fund_transferred - adjustment_amount)
             staff_rows.append({
                 "staff_id": member.id,
                 "staff_code": member.staff_code,
@@ -431,6 +435,7 @@ class AdminBatchSettlementView(APIView):
                 "delivered_orders_count": delivered_count,
                 "purchase_amount": str(services.money(purchase_amount)),
                 "fund_transferred": str(services.money(fund_transferred)),
+                "adjustment_amount": str(services.money(adjustment_amount)),
                 "profit_share": str(services.money(profit_share)),
                 "settlement_due": str(services.money(settlement_due)),
             })

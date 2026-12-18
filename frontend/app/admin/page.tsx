@@ -15,6 +15,8 @@ import {
   ArrowRightLeft,
   BarChart3,
   Calculator,
+  CalendarRange,
+  Scale,
   Boxes,
   CircleAlert,
   ClipboardList,
@@ -33,6 +35,7 @@ import {
 } from "lucide-react";
 import Loading from "@/components/common/Loading";
 import BatchSettlementTab from "@/components/admin/BatchSettlementTab";
+import BatchManagementTab from "@/components/admin/BatchManagementTab";
 import BundlesTab from "@/components/admin/BundlesTab";
 import CatalogTab from "@/components/admin/CatalogTab";
 import InventorySection from "@/components/admin/InventorySection";
@@ -66,6 +69,9 @@ const NAV: { id: Tab; label: string; icon: typeof ClipboardList }[] = [
   { id: "masterdata", label: "Masterdata", icon: Database },
   { id: "recipes", label: "Công thức", icon: Martini },
   { id: "batch", label: "Tính tiền mỗi đợt", icon: Calculator },
+  { id: "batches", label: "Quản lý đợt", icon: CalendarRange },
+  { id: "lots", label: "Lô nhập hàng", icon: PackagePlus },
+  { id: "adjustments", label: "Phiếu điều chỉnh", icon: Scale },
   { id: "sales", label: "Báo cáo & Money Bag", icon: BarChart3 },
 ];
 
@@ -524,6 +530,15 @@ export default function AdminDashboardPage() {
 
           {tab === "batch" && (
             <BatchSettlementTab
+              staff={staff}
+              onUnauthorized={toLogin}
+              refreshNonce={refreshNonce}
+            />
+          )}
+
+          {(tab === "batches" || tab === "lots" || tab === "adjustments") && (
+            <BatchManagementTab
+              mode={tab}
               staff={staff}
               onUnauthorized={toLogin}
               refreshNonce={refreshNonce}
