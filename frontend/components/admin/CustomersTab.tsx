@@ -6,6 +6,7 @@ import { apiFetch, formatDate, formatVND, parsePaginated, toNumber, unwrapEnvelo
 import { textOf, type Row } from "@/lib/adminOps";
 import { EmptyRow, LoadingRow, Notice, errorText, ghostBtnCls, inputCls, is401, labelCls, panelCls, primaryBtnCls, smallBtnCls, textareaCls } from "./adminUi";
 import { tableWrapCls, tdCls, thCls } from "./listUi";
+import { OpsModal } from "./opsUi";
 
 const rows=(v:unknown):Row[]=>Array.isArray(v)?v as Row[]:[];
 const obj=(v:unknown):Row=>v&&typeof v==="object"&&!Array.isArray(v)?v as Row:{};
@@ -79,9 +80,8 @@ export default function CustomersTab({onUnauthorized,refreshNonce}:{onUnauthoriz
     <button className={ghostBtnCls} disabled={list.length<20} onClick={()=>setPage(page+1)}>Sau</button></div></div>
   </div>
 
-  {detail&&<div className={`${panelCls} mt-5`}>
-   <div className="flex flex-wrap items-center gap-3"><h3 className="flex-1 text-xl font-black text-white">{textOf(detail.full_name)}</h3>{tierBadge(detail)}
-    <button className={ghostBtnCls} onClick={()=>setDetail(null)}>Đóng</button></div>
+  {detail&&<OpsModal title={textOf(detail.full_name)} subtitle="Hồ sơ khách hàng" badge={tierBadge(detail)} onClose={()=>setDetail(null)} maxWidth="max-w-5xl">
+   <h4 className="font-semibold text-white">Tổng quan mua hàng</h4>
    <div className="mt-4 grid gap-4 sm:grid-cols-2 lg:grid-cols-4 text-sm">
     {[["Lần đầu mua",detail.first_order_at?formatDate(detail.first_order_at):"-"],["Mua gần nhất",detail.last_order_at?formatDate(detail.last_order_at):"-"],
       ["Tổng tiền hàng",formatVND(detail.total_product_amount)],["Điểm hiện có",String(toNumber(detail.loyalty_points))],
@@ -95,7 +95,7 @@ export default function CustomersTab({onUnauthorized,refreshNonce}:{onUnauthoriz
    {rows(detail.orders).length>0&&<div className="mt-5"><h4 className="font-semibold text-white">Đơn hàng gần đây</h4>
     <ul className="mt-2 space-y-1 text-sm">{rows(detail.orders).map((o,i)=><li key={i} className="flex justify-between gap-4"><span className="text-left">{textOf(o.order_no)} · {formatDate(o.order_date??o.created_at)}</span><span className="text-right tabular-nums">{formatVND(o.product_total)}</span></li>)}</ul></div>}
    {!detail.is_guest&&id!==undefined&&<>
-    <div className="mt-6 grid gap-4 sm:grid-cols-3">
+    <h4 className="mt-6 font-semibold text-white">Chăm sóc & ưu đãi</h4><div className="mt-3 grid gap-4 sm:grid-cols-3">
      <div><label className={labelCls}>Số điện thoại</label><input className={inputCls} value={form.phone} onChange={e=>setForm({...form,phone:e.target.value})}/></div>
      <div><label className={labelCls}>Ghi chú chăm sóc</label><textarea className={textareaCls} value={form.note} onChange={e=>setForm({...form,note:e.target.value})}/></div>
      <div><label className={labelCls}>Ưu đãi riêng</label><textarea className={textareaCls} value={form.offer_note} onChange={e=>setForm({...form,offer_note:e.target.value})}/></div>
@@ -103,7 +103,7 @@ export default function CustomersTab({onUnauthorized,refreshNonce}:{onUnauthoriz
     <div className="mt-4 flex flex-wrap justify-end gap-2">
      <button className={primaryBtnCls} onClick={()=>void act(()=>apiFetch(`/admin/customers/${id}/`,{method:"PATCH",body:JSON.stringify(form)}),"Đã lưu hồ sơ khách.")}>Lưu hồ sơ</button>
     </div>
-    <div className="mt-6 grid gap-4 lg:grid-cols-3">
+    <h4 className="mt-6 font-semibold text-white">Điểm & gộp hồ sơ</h4><div className="mt-3 grid gap-4 lg:grid-cols-3">
      <div><label className={labelCls}>Đổi điểm</label><div className="flex gap-2"><input className={inputCls} inputMode="numeric" value={redeem} onChange={e=>setRedeem(e.target.value)} placeholder="Số điểm"/>
       <button className={smallBtnCls} onClick={()=>void act(()=>apiFetch(`/admin/customers/${id}/redeem-points/`,{method:"POST",body:JSON.stringify({points:Number(redeem)})}),"Đã đổi điểm.")}>Đổi</button></div></div>
      <div><label className={labelCls}>Gộp hồ sơ trùng (ID hồ sơ nguồn)</label><div className="flex gap-2"><input className={inputCls} value={mergeId} onChange={e=>setMergeId(e.target.value)} placeholder={rows(detail.possible_duplicates).map(d=>String(d.id)).join(", ")||"ID"}/>
@@ -112,6 +112,6 @@ export default function CustomersTab({onUnauthorized,refreshNonce}:{onUnauthoriz
       <button className={smallBtnCls} onClick={()=>void act(()=>apiFetch(`/admin/customers/${id}/assign-guest-orders/`,{method:"POST",body:JSON.stringify({order_ids:assignIds.split(",").map(s=>Number(s.trim())).filter(Boolean)})}),"Đã gán đơn vãng lai.")}>Gán</button></div></div>
     </div>
    </>}
-  </div>}
+  </OpsModal>}
  </section>;
 }

@@ -41,7 +41,6 @@ import {
   inputCls,
   is401,
   labelCls,
-  panelCls,
   parseAmount,
   primaryBtnCls,
   rowName,
@@ -50,6 +49,7 @@ import {
   str,
   subtreeIds,
 } from "./adminUi";
+import { OpsModal } from "./opsUi";
 
 type Kind = "categories" | "brands" | "units" | "warehouses" | "suppliers";
 
@@ -466,7 +466,8 @@ export default function MasterdataTab({
       )}
 
       {form && (
-        <form onSubmit={save} noValidate className={`${panelCls} mt-6`}>
+        <OpsModal title={editingId !== null ? `Chi tiết ${def.singular} #${editingId}` : `Thêm ${def.singular}`} subtitle={def.label} onClose={() => { setForm(null); setEditingId(null); }} maxWidth="max-w-3xl">
+        <form onSubmit={save} noValidate>
           <div className="flex flex-wrap items-center justify-between gap-3">
             <h3 className="text-xl font-black tracking-tight text-white uppercase italic">
               {editingId !== null ? `Sửa ${def.singular} #${editingId}` : `Thêm ${def.singular}`}
@@ -580,6 +581,7 @@ export default function MasterdataTab({
             </button>
           </div>
         </form>
+        </OpsModal>
       )}
 
       <div className="mt-6">

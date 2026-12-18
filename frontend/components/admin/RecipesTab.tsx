@@ -36,7 +36,6 @@ import {
   inputCls,
   is401,
   labelCls,
-  panelCls,
   parseAmount,
   primaryBtnCls,
   rowName,
@@ -45,6 +44,7 @@ import {
   str,
   textareaCls,
 } from "./adminUi";
+import { OpsModal } from "./opsUi";
 
 type RecipeForm = {
   id?: number;
@@ -311,7 +311,8 @@ export default function RecipesTab({ onUnauthorized }: { onUnauthorized: () => v
       )}
 
       {form && (
-        <form onSubmit={save} noValidate className={`${panelCls} mt-6`}>
+        <OpsModal title={form.id ? `Chi tiết công thức #${form.id}` : "Thêm công thức mới"} subtitle="Nguyên liệu · Cách pha · Hình ảnh · Hiển thị" onClose={() => setForm(null)} maxWidth="max-w-4xl">
+        <form onSubmit={save} noValidate>
           <div className="flex flex-wrap items-center justify-between gap-3">
             <h3 className="text-xl font-black tracking-tight text-white uppercase italic">
               {form.id ? `Sửa công thức #${form.id}` : "Thêm công thức mới"}
@@ -430,6 +431,7 @@ export default function RecipesTab({ onUnauthorized }: { onUnauthorized: () => v
             </button>
           </div>
         </form>
+        </OpsModal>
       )}
 
       <div className="mt-6">

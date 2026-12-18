@@ -43,7 +43,6 @@ import {
   inputCls,
   is401,
   labelCls,
-  panelCls,
   parseAmount,
   primaryBtnCls,
   slugify,
@@ -51,6 +50,7 @@ import {
   str,
   textareaCls,
 } from "./adminUi";
+import { OpsModal } from "./opsUi";
 import { FilterBar, Pager, tableWrapCls, tdCls, thCls, useServerList } from "./listUi";
 import VariantPicker from "./VariantPicker";
 
@@ -350,7 +350,8 @@ export default function BundlesTab({
       </div>
 
       {form && (
-        <form onSubmit={submit} noValidate className={`${panelCls} mt-5`}>
+        <OpsModal title={form.id ? `Chi tiết: ${form.name || "combo / gift box"}` : "Tạo combo / gift box mới"} subtitle="Thành phần · Giá bán · Hình ảnh · Hiển thị" onClose={() => setForm(null)} maxWidth="max-w-4xl">
+        <form onSubmit={submit} noValidate>
           <div className="flex flex-wrap items-center gap-3">
             <h3 className="flex-1 text-lg font-bold text-orange-50">
               {form.id ? `Sửa: ${form.name || "combo / gift box"}` : "Tạo combo / gift box mới"}
@@ -572,6 +573,7 @@ export default function BundlesTab({
             </button>
           </div>
         </form>
+        </OpsModal>
       )}
 
       <div className="mt-5">

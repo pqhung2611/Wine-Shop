@@ -48,7 +48,6 @@ import {
   inputCls,
   is401,
   labelCls,
-  panelCls,
   parseAmount,
   primaryBtnCls,
   rowName,
@@ -57,6 +56,7 @@ import {
   str,
   textareaCls,
 } from "./adminUi";
+import { OpsModal } from "./opsUi";
 
 type VariantForm = {
   key: string;
@@ -709,7 +709,8 @@ export default function CatalogTab({ onUnauthorized }: { onUnauthorized: () => v
       )}
 
       {form && (
-        <form onSubmit={save} noValidate className={`${panelCls} mt-6`}>
+        <OpsModal title={form.id ? `Chi tiết sản phẩm #${form.id}` : "Thêm sản phẩm mới"} subtitle="Thông tin chung · Biến thể & giá · Hình ảnh · Hiển thị" onClose={closeForm} maxWidth="max-w-5xl">
+        <form onSubmit={save} noValidate>
           <div className="flex flex-wrap items-center justify-between gap-3">
             <h3 className="text-xl font-black tracking-tight text-white uppercase italic">
               {form.id ? `Sửa sản phẩm #${form.id}` : "Thêm sản phẩm mới"}
@@ -1096,6 +1097,7 @@ export default function CatalogTab({ onUnauthorized }: { onUnauthorized: () => v
             </button>
           </div>
         </form>
+        </OpsModal>
       )}
 
       <div className="mt-6">
