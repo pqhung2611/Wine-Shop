@@ -56,7 +56,9 @@ class PublicOrderTests(TestCase):
         self.assertEqual(Customer.objects.count(), 1)
         self.assertEqual(Order.objects.count(), 2)
         customer = Customer.objects.get()
-        self.assertEqual(customer.total_orders, 2)
+        # Cached totals count completed orders only.
+        self.assertEqual(customer.total_orders, 0)
+        self.assertEqual(customer.orders.count(), 2)
 
     def test_honeypot_rejected(self):
         payload = order_payload(self.variant.id, website="http://spam.example")

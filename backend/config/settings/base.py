@@ -266,6 +266,14 @@ ORDER_NOTIFICATION_EMAILS = config("ORDER_NOTIFICATION_EMAILS", default="", cast
 # Loyalty points: 1 point per this many VND of line subtotal (Excel ops).
 LOYALTY_POINTS_VND_PER_POINT = config(
     "LOYALTY_POINTS_VND_PER_POINT", default=10000, cast=int)
+# Customer tier thresholds (SystemSetting rows of the same keys,
+# editable via /api/admin/customers/tier-settings/, win over these).
+CUSTOMER_TIER_QUEN_MIN_COMPLETED_ORDERS = config(
+    "CUSTOMER_TIER_QUEN_MIN_COMPLETED_ORDERS", default=2, cast=int)
+CUSTOMER_TIER_VIP_MIN_COMPLETED_ORDERS = config(
+    "CUSTOMER_TIER_VIP_MIN_COMPLETED_ORDERS", default=5, cast=int)
+CUSTOMER_TIER_VIP_MIN_PRODUCT_TOTAL = config(
+    "CUSTOMER_TIER_VIP_MIN_PRODUCT_TOTAL", default=5000000, cast=int)
 
 # Cloudflare Turnstile: when a secret is configured, public order creation
 # requires a valid captcha token; unset means the hook is disabled.

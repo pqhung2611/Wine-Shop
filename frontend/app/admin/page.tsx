@@ -31,6 +31,7 @@ import {
   PackagePlus,
   RefreshCw,
   Search,
+  Users,
   X,
 } from "lucide-react";
 import Loading from "@/components/common/Loading";
@@ -38,6 +39,7 @@ import BatchSettlementTab from "@/components/admin/BatchSettlementTab";
 import BatchManagementTab from "@/components/admin/BatchManagementTab";
 import BundlesTab from "@/components/admin/BundlesTab";
 import CatalogTab from "@/components/admin/CatalogTab";
+import CustomersTab from "@/components/admin/CustomersTab";
 import InventorySection from "@/components/admin/InventorySection";
 import MasterdataTab from "@/components/admin/MasterdataTab";
 import OrdersSection from "@/components/admin/OrdersSection";
@@ -66,6 +68,7 @@ const NAV: { id: Tab; label: string; icon: typeof ClipboardList }[] = [
   { id: "transfer", label: "Chia hàng", icon: ArrowRightLeft },
   { id: "purchase", label: "Nhập hàng", icon: PackagePlus },
   { id: "catalog", label: "Sản phẩm", icon: Package },
+  { id: "customers", label: "Khách hàng", icon: Users },
   { id: "bundles", label: "Combo & Gift Box", icon: Gift },
   { id: "masterdata", label: "Masterdata", icon: Database },
   { id: "recipes", label: "Công thức", icon: Martini },
@@ -531,6 +534,10 @@ export default function AdminDashboardPage() {
           )}
 
           {tab === "catalog" && <CatalogTab onUnauthorized={toLogin} />}
+
+          {tab === "customers" && (
+            <CustomersTab onUnauthorized={toLogin} refreshNonce={refreshNonce} />
+          )}
 
           {tab === "bundles" && (
             <BundlesTab onUnauthorized={toLogin} refreshNonce={refreshNonce} />

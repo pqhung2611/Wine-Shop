@@ -22,13 +22,15 @@ class OrderSource(LookupModel):
 
 class Order(SoftDeleteModel):
     order_no = models.CharField(max_length=20, unique=True)
-    customer = models.ForeignKey("customer.Customer", on_delete=models.PROTECT, related_name="orders")
+    # Null = guest order (khách lẻ): snapshot fields below still carry
+    # whatever name/phone/address was given, but no profile/points.
+    customer = models.ForeignKey("customer.Customer", on_delete=models.PROTECT, related_name="orders", null=True, blank=True)
     order_status = models.ForeignKey("orders.OrderStatus", on_delete=models.PROTECT, related_name="orders")
     order_source = models.ForeignKey("orders.OrderSource", on_delete=models.SET_NULL, related_name="orders", null=True, blank=True)
     customer_name = models.CharField(max_length=200)
-    customer_phone = models.CharField(max_length=20)
+    customer_phone = models.CharField(max_length=20, null=True, blank=True)
     shipping_receiver_name = models.CharField(max_length=200)
-    shipping_receiver_phone = models.CharField(max_length=20)
+    shipping_receiver_phone = models.CharField(max_length=20, null=True, blank=True)
     shipping_address = models.TextField()
     order_date = models.DateTimeField()
     delivery_date = models.DateTimeField(null=True, blank=True)
@@ -54,6 +56,11 @@ class Order(SoftDeleteModel):
     # under the old workflow, backfilled from the ledger in migration
     # 0005); it is cleared when the stock is restocked.
     completed_at = models.DateTimeField(null=True, blank=True)
+    # Points currently credited to the customer for this order.
+    # Non-zero only while COMPLETED (or on legacy orders credited at
+    # creation before the completion-only rule; see migration 0006).
+    # Reversed exactly by this amount when leaving COMPLETED.
+    loyalty_points_awarded = models.IntegerField(default=0)
     stock_deducted_at = models.DateTimeField(null=True, blank=True)
     stock_deducted_warehouse = models.ForeignKey(
         "warehouse.Warehouse", on_delete=models.SET_NULL,

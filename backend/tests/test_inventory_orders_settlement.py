@@ -294,6 +294,7 @@ class OrderWorkflowTests(WorkflowBase):
             "customer_phone": "0933333333",
             "shipping_address": "Dia chi moi",
             "batch_code": "24", "sale_staff_id": self.phat.id,
+            "delivery_staff_id": self.hung.id,
             "cash_collector_staff_id": self.quang.id,
             "discount_amount": "50000", "shipping_fee": "20000",
             "note": "Ghi chu",
@@ -304,14 +305,20 @@ class OrderWorkflowTests(WorkflowBase):
         self.assertEqual(data["customer_phone"], "0933333333")
         self.assertEqual(data["batch_code"], "24")
         self.assertEqual(data["internal_note"], "Ghi chu")
-        # Points follow the edited line subtotal (500k -> 50 points).
-        self.assertEqual(data["points_earned"], 50)
-        self.assertEqual(Customer.objects.get().loyalty_points, 50)
-        # Cancelling reverses, reopening re-credits.
+        # No points before completion.
+        self.assertEqual(data["points_earned"], 0)
+        self.assertEqual(Customer.objects.get().loyalty_points, 0)
+        # On completion points follow product_total (500k - 50k
+        # discount = 450k -> 45 points; shipping excluded).
+        completed = self.complete(oid, from_code="CONFIRMED")
+        self.assertEqual(completed["points_earned"], 45)
+        self.assertEqual(Customer.objects.get().loyalty_points, 45)
+        # Cancelling reverses; reopening does not re-credit until
+        # the order completes again.
         self.walk(oid, "CANCELLED")
         self.assertEqual(Customer.objects.get().loyalty_points, 0)
         self.walk(oid, "NEW")
-        self.assertEqual(Customer.objects.get().loyalty_points, 50)
+        self.assertEqual(Customer.objects.get().loyalty_points, 0)
 
     def test_legacy_deducted_order_not_double_deducted(self):
         # Legacy order: stock already deducted at creation (10 -> 8),

@@ -2,7 +2,7 @@ from django.urls import path
 from drf_spectacular.views import SpectacularAPIView, SpectacularSwaggerView
 from rest_framework.permissions import IsAdminUser
 
-from api import admin_crud, batches, bundles, operations, views
+from api import admin_crud, batches, bundles, customers, operations, views
 
 urlpatterns = [
     path("health/", views.HealthView.as_view(), name="health"),
@@ -86,8 +86,32 @@ urlpatterns = [
          name="admin-transfer-list-create"),
     path("admin/transfers/<int:pk>/", views.AdminTransferDetailView.as_view(),
          name="admin-transfer-detail"),
-    path("admin/customers/", views.AdminCustomerListView.as_view(),
+    path("admin/customers/", customers.AdminCustomerListView.as_view(),
          name="admin-customer-list"),
+    path("admin/customers/guest-orders/",
+         customers.AdminGuestOrdersView.as_view(),
+         name="admin-customer-guest-orders"),
+    path("admin/customers/guest-orders/assign/",
+         customers.AdminGuestOrdersView.as_view(),
+         name="admin-customer-guest-orders-assign"),
+    path("admin/customers/tier-settings/",
+         customers.AdminCustomerTierSettingsView.as_view(),
+         name="admin-customer-tier-settings"),
+    path("admin/customer-tier-settings/",
+         customers.AdminCustomerTierSettingsView.as_view(),
+         name="admin-customer-tier-settings-alias"),
+    path("admin/customers/<int:pk>/",
+         customers.AdminCustomerDetailView.as_view(),
+         name="admin-customer-detail"),
+    path("admin/customers/<int:pk>/merge/",
+         customers.AdminCustomerMergeView.as_view(),
+         name="admin-customer-merge"),
+    path("admin/customers/<int:pk>/assign-guest-orders/",
+         customers.AdminCustomerAssignGuestOrdersView.as_view(),
+         name="admin-customer-assign-guest-orders"),
+    path("admin/customers/<int:pk>/points-history/",
+         customers.AdminCustomerPointsHistoryView.as_view(),
+         name="admin-customer-points-history"),
     path("admin/customers/<int:pk>/redeem-points/",
          views.AdminCustomerRedeemPointsView.as_view(),
          name="admin-customer-redeem-points"),

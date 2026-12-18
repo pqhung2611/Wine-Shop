@@ -104,9 +104,24 @@ Staff only (authenticated active staff account):
   `staff-money/`, `money-bag/` (see `../docs/excel-mapping.md`)
 - `GET|POST /api/admin/transfers/` — chia hàng between the 3 per-person
   warehouses (Hùng Lê / Quang Hùng / Tiến Phát), stock + ledger
-- `GET /api/admin/customers/?search=<phone>`,
-  `POST /api/admin/customers/<id>/redeem-points/` — loyalty points
-  (1 point / `LOYALTY_POINTS_VND_PER_POINT` VND, default 10,000)
+- Customers: `GET|POST /api/admin/customers/` (`?search=&tier=MOI|QUEN|VIP|GUEST
+  &include_guest_summary=true`), `GET|PATCH /api/admin/customers/<id>/`
+  (detail stats/top products/points history/orders; PATCH
+  `note`/`offer_note`/`phone`/`contacts`), `POST .../<id>/merge/`
+  `{source_id}`, `POST .../<id>/assign-guest-orders/` `{order_ids}`,
+  `GET|POST /api/admin/customers/guest-orders/`,
+  `GET|PATCH /api/admin/customers/tier-settings/`,
+  `POST .../<id>/redeem-points/`. Identity on order create (public +
+  admin/store): `customer_id` OR `customer_phone` OR
+  `contact_platform`+`contact_handle` (FACEBOOK/TIKTOK/ZALO,
+  normalised) resolve-or-create a profile; none = guest order
+  (`customer=null`, no points). `Customer.phone` is nullable, unique
+  when present. Points: 1 per `LOYALTY_POINTS_VND_PER_POINT` VND
+  (default 10,000) of `product_total` (shipping excluded), credited
+  only on COMPLETED, reversed on leaving COMPLETED/cancel, every move
+  in `loyalty_point_transactions`. Tier is computed: Quen >= 2
+  completed orders, VIP >= 5 completed or >= 5,000,000 product_total
+  (thresholds in `system_settings`, editable via tier-settings)
 - `GET|POST /api/admin/money-bag/transactions/` — CAPITAL / WITHDRAWAL /
   FUND_TRANSFER (chuyển quỹ)
 - Order PATCH also accepts Excel flags `chot_don` / `da_giao` /

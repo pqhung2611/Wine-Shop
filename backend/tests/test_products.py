@@ -24,7 +24,7 @@ EXPECTED_TABLES = {
     "system_modules", "audit_logs", "setting_groups", "system_settings",
     "money_bag_transactions", "sales_batches", "restock_lots",
     "restock_contributions", "adjustment_slips",  # documented deviation, see docs/excel-mapping.md
-    "recipes",
+    "recipes", "loyalty_point_transactions",  # loyalty ledger deviation
 }
 
 
@@ -35,7 +35,7 @@ class ModelCoverageTests(TestCase):
                         "system", "audit"}
         tables = {m._meta.db_table for m in apps.get_models()
                   if m._meta.app_label in local_labels}
-        self.assertEqual(len(EXPECTED_TABLES), 58)
+        self.assertEqual(len(EXPECTED_TABLES), 59)
         self.assertEqual(tables, EXPECTED_TABLES)
 
     def test_user_password_column_is_password_hash(self):

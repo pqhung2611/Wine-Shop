@@ -13,7 +13,10 @@ from apps.purchase.models import Supplier
 from apps.warehouse.models import Warehouse
 from apps.inventory.models import StockAdjustment
 from apps.orders.models import Order, OrderItem
-from apps.customer.models import Customer
+from apps.customer.models import (
+    Customer, canonical_contact_platform, normalize_contact_handle,
+    normalize_phone_value,
+)
 from apps.purchase.models import Purchase
 from apps.system.models import MoneyBagTransaction
 from apps.transfer.models import Transfer
@@ -22,7 +25,48 @@ PHONE_RE = re.compile(r"^\+?[0-9\s.\-()]{8,20}$")
 
 
 def normalize_phone(value):
-    return re.sub(r"[\s.\-()]", "", (value or "").strip())
+    return normalize_phone_value(value) or ""
+
+
+class CustomerIdentityFieldsMixin(serializers.Serializer):
+    """customer_id / customer_phone / contact_platform+contact_handle
+    identity inputs shared by public + admin order creation.
+
+    All optional: no identity at all means a guest order
+    (customer=null, no points).  Platform aliases FB/TT are accepted;
+    handles are normalised here so resolution sees canonical values."""
+
+    customer_id = serializers.IntegerField(required=False, allow_null=True)
+    contact_platform = serializers.CharField(
+        max_length=30, required=False, allow_blank=True, allow_null=True)
+    platform = serializers.CharField(
+        max_length=30, required=False, allow_blank=True, allow_null=True)
+    contact_handle = serializers.CharField(
+        max_length=255, required=False, allow_blank=True, allow_null=True)
+    handle = serializers.CharField(
+        max_length=255, required=False, allow_blank=True, allow_null=True)
+    contact_value = serializers.CharField(
+        max_length=255, required=False, allow_blank=True, allow_null=True)
+
+    def resolve_identity(self, attrs, pick):
+        platform = pick("contact_platform", "platform")
+        handle = pick("contact_handle", "handle", "contact_value")
+        code = canonical_contact_platform(platform) if platform else None
+        errors = {}
+        if platform and not code:
+            errors["contact_platform"] = \
+                "Use FACEBOOK, TIKTOK or ZALO."
+        normalized = normalize_contact_handle(code, handle) if code else ""
+        if bool(code) != bool(normalized) and not errors:
+            errors["contact_platform" if not code else "contact_handle"] = \
+                "contact_platform and contact_handle must be given together."
+        if errors:
+            raise serializers.ValidationError(errors)
+        return {
+            "customer_id": attrs.get("customer_id"),
+            "contact_platform": code,
+            "contact_handle": normalized or None,
+        }
 
 
 class CategorySerializer(serializers.ModelSerializer):
@@ -336,13 +380,37 @@ class OrderSerializer(serializers.ModelSerializer):
     cash_holder_name = serializers.CharField(
         source="cash_collector_staff.full_name", read_only=True,
         default=None)
-    points_earned = serializers.SerializerMethodField()
+    # Points actually credited for this order (COMPLETED only;
+    # guests and unfinished orders are 0).
+    points_earned = serializers.IntegerField(
+        source="loyalty_points_awarded", read_only=True)
+    is_guest = serializers.SerializerMethodField()
+    contact_platform = serializers.SerializerMethodField()
+    contact_handle = serializers.SerializerMethodField()
     allowed_transitions = serializers.SerializerMethodField()
 
-    @extend_schema_field(serializers.IntegerField())
-    def get_points_earned(self, obj):
-        return sum(item.points_earned for item in obj.items.all()
-                   if item.deleted_at is None)
+    @extend_schema_field(serializers.BooleanField())
+    def get_is_guest(self, obj):
+        return obj.customer_id is None
+
+    def _primary_contact(self, obj):
+        customer = getattr(obj, "customer", None)
+        if customer is None:
+            return None
+        contacts = [c for c in customer.contacts.all()
+                    if c.deleted_at is None]
+        contacts.sort(key=lambda c: (not c.is_primary, c.id))
+        return contacts[0] if contacts else None
+
+    @extend_schema_field(serializers.CharField(allow_null=True))
+    def get_contact_platform(self, obj):
+        contact = self._primary_contact(obj)
+        return contact.contact_platform.code if contact else None
+
+    @extend_schema_field(serializers.CharField(allow_null=True))
+    def get_contact_handle(self, obj):
+        contact = self._primary_contact(obj)
+        return contact.contact_value if contact else None
 
     @extend_schema_field(serializers.ListField(
         child=serializers.CharField()))
@@ -352,7 +420,8 @@ class OrderSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = Order
-        fields = ["id", "order_no", "customer_id", "status_code",
+        fields = ["id", "order_no", "customer_id", "is_guest",
+                  "contact_platform", "contact_handle", "status_code",
                   "status_name", "allowed_transitions",
                   "source_code", "source_name", "customer_name",
                   "customer_phone", "shipping_receiver_name",
@@ -363,7 +432,7 @@ class OrderSerializer(serializers.ModelSerializer):
                   "delivery_staff_id", "delivery_staff_name",
                   "cash_collector_staff_id", "cash_collector_staff_name",
                   "cash_holder_id", "cash_holder_name",
-                  "batch_code", "points_earned",
+                  "batch_code", "points_earned", "loyalty_points_awarded",
                   "product_subtotal", "discount_amount", "product_total",
                   "shipping_fee", "order_total", "customer_note",
                   "internal_note", "is_active", "created_at",
@@ -398,20 +467,20 @@ class PublicOrderItemInputSerializer(serializers.Serializer):
         return attrs
 
 
-class PublicOrderCreateSerializer(serializers.Serializer):
-    customer_name = serializers.CharField(max_length=200, required=False)
-    full_name = serializers.CharField(max_length=200, required=False)
-    name = serializers.CharField(max_length=200, required=False)
-    customer_phone = serializers.CharField(max_length=20, required=False)
-    phone = serializers.CharField(max_length=20, required=False)
+class PublicOrderCreateSerializer(CustomerIdentityFieldsMixin):
+    customer_name = serializers.CharField(max_length=200, required=False, allow_blank=True, allow_null=True)
+    full_name = serializers.CharField(max_length=200, required=False, allow_blank=True, allow_null=True)
+    name = serializers.CharField(max_length=200, required=False, allow_blank=True, allow_null=True)
+    customer_phone = serializers.CharField(max_length=20, required=False, allow_blank=True, allow_null=True)
+    phone = serializers.CharField(max_length=20, required=False, allow_blank=True, allow_null=True)
     customer_email = serializers.EmailField(required=False, allow_blank=True)
     email = serializers.EmailField(required=False, allow_blank=True)
-    shipping_receiver_name = serializers.CharField(max_length=200, required=False)
-    receiver_name = serializers.CharField(max_length=200, required=False)
-    shipping_receiver_phone = serializers.CharField(max_length=20, required=False)
-    receiver_phone = serializers.CharField(max_length=20, required=False)
-    shipping_address = serializers.CharField(required=False)
-    address = serializers.CharField(required=False)
+    shipping_receiver_name = serializers.CharField(max_length=200, required=False, allow_blank=True, allow_null=True)
+    receiver_name = serializers.CharField(max_length=200, required=False, allow_blank=True, allow_null=True)
+    shipping_receiver_phone = serializers.CharField(max_length=20, required=False, allow_blank=True, allow_null=True)
+    receiver_phone = serializers.CharField(max_length=20, required=False, allow_blank=True, allow_null=True)
+    shipping_address = serializers.CharField(required=False, allow_blank=True, allow_null=True)
+    address = serializers.CharField(required=False, allow_blank=True, allow_null=True)
     customer_note = serializers.CharField(required=False, allow_blank=True)
     note = serializers.CharField(required=False, allow_blank=True)
     items = PublicOrderItemInputSerializer(many=True)
@@ -447,6 +516,7 @@ class PublicOrderCreateSerializer(serializers.Serializer):
         if pick("website", "honeypot", "company_website"):
             raise serializers.ValidationError({"detail": "Invalid submission."})
         resolved = {
+            **self.resolve_identity(attrs, pick),
             "customer_name": pick("customer_name", "full_name", "name"),
             "customer_phone": pick("customer_phone", "phone"),
             "customer_email": pick("customer_email", "email"),
@@ -458,13 +528,17 @@ class PublicOrderCreateSerializer(serializers.Serializer):
             "captcha_token": pick("captcha_token", "turnstile_token"),
         }
         errors = {}
-        if not resolved["customer_name"]:
+        has_identity = bool(resolved["customer_id"]
+                            or resolved["customer_phone"]
+                            or resolved["contact_platform"])
+        if not resolved["customer_name"] and not resolved["customer_id"]:
             errors["customer_name"] = "This field is required."
-        if not resolved["customer_phone"]:
-            errors["customer_phone"] = "This field is required."
-        elif not PHONE_RE.match(resolved["customer_phone"]):
+        # No phone/contact/id = guest checkout (no profile, no points);
+        # a phone, when given, resolves/creates the profile.
+        if resolved["customer_phone"] and not PHONE_RE.match(
+                resolved["customer_phone"]):
             errors["customer_phone"] = "Enter a valid phone number."
-        if not resolved["shipping_address"]:
+        if not resolved["shipping_address"] and not has_identity:
             errors["shipping_address"] = "This field is required."
         if not resolved["items"]:
             errors["items"] = "At least one item is required."
@@ -473,10 +547,11 @@ class PublicOrderCreateSerializer(serializers.Serializer):
             errors["shipping_receiver_phone"] = "Enter a valid phone number."
         if errors:
             raise serializers.ValidationError(errors)
-        resolved["customer_phone"] = normalize_phone(resolved["customer_phone"])
+        resolved["customer_phone"] = normalize_phone_value(
+            resolved["customer_phone"])
         resolved["shipping_receiver_name"] = (
             resolved["shipping_receiver_name"] or resolved["customer_name"])
-        resolved["shipping_receiver_phone"] = normalize_phone(
+        resolved["shipping_receiver_phone"] = normalize_phone_value(
             receiver_phone or resolved["customer_phone"])
         attrs["resolved"] = resolved
         return attrs
@@ -564,23 +639,23 @@ class AdminOrderItemInputSerializer(serializers.Serializer):
         return attrs
 
 
-class AdminOrderCreateSerializer(serializers.Serializer):
+class AdminOrderCreateSerializer(CustomerIdentityFieldsMixin):
     """Offline/store order created by staff. Stock is NOT deducted at
-    creation; it is deducted when the order reaches COMPLETED."""
+    creation; it is deducted when the order reaches COMPLETED.
+    No customer_id/phone/contact = guest (khách lẻ) order."""
 
-    customer_id = serializers.IntegerField(required=False, allow_null=True)
-    customer_name = serializers.CharField(max_length=200, required=False)
-    full_name = serializers.CharField(max_length=200, required=False)
-    customer_phone = serializers.CharField(max_length=20, required=False)
-    phone = serializers.CharField(max_length=20, required=False)
+    customer_name = serializers.CharField(max_length=200, required=False, allow_blank=True, allow_null=True)
+    full_name = serializers.CharField(max_length=200, required=False, allow_blank=True, allow_null=True)
+    customer_phone = serializers.CharField(max_length=20, required=False, allow_blank=True, allow_null=True)
+    phone = serializers.CharField(max_length=20, required=False, allow_blank=True, allow_null=True)
     customer_email = serializers.EmailField(required=False,
                                             allow_blank=True)
     shipping_receiver_name = serializers.CharField(max_length=200,
-                                                   required=False)
-    receiver_name = serializers.CharField(max_length=200, required=False)
+                                                   required=False, allow_blank=True, allow_null=True)
+    receiver_name = serializers.CharField(max_length=200, required=False, allow_blank=True, allow_null=True)
     shipping_receiver_phone = serializers.CharField(max_length=20,
-                                                    required=False)
-    receiver_phone = serializers.CharField(max_length=20, required=False)
+                                                    required=False, allow_blank=True, allow_null=True)
+    receiver_phone = serializers.CharField(max_length=20, required=False, allow_blank=True, allow_null=True)
     shipping_address = serializers.CharField(required=False,
                                              allow_blank=True)
     address = serializers.CharField(required=False, allow_blank=True)
@@ -634,7 +709,7 @@ class AdminOrderCreateSerializer(serializers.Serializer):
             return None
 
         resolved = {
-            "customer_id": attrs.get("customer_id"),
+            **self.resolve_identity(attrs, pick),
             "customer_name": pick("customer_name", "full_name"),
             "customer_phone": pick("customer_phone", "phone"),
             "customer_email": pick("customer_email"),
@@ -667,11 +742,8 @@ class AdminOrderCreateSerializer(serializers.Serializer):
             "items": attrs.get("items") or [],
         }
         errors = {}
-        if not resolved["customer_id"]:
-            if not resolved["customer_name"]:
-                errors["customer_name"] = "This field is required."
-            if not resolved["customer_phone"]:
-                errors["customer_phone"] = "This field is required."
+        # Name/phone are optional: contact-only profiles and guest
+        # walk-in orders are both valid.
         if resolved["customer_phone"] and not PHONE_RE.match(
                 resolved["customer_phone"]):
             errors["customer_phone"] = "Enter a valid phone number."
@@ -687,28 +759,27 @@ class AdminOrderCreateSerializer(serializers.Serializer):
                 "chuyển trạng thái tiếp theo bằng PATCH.")
         if errors:
             raise serializers.ValidationError(errors)
-        if resolved["customer_phone"]:
-            resolved["customer_phone"] = normalize_phone(
-                resolved["customer_phone"])
+        resolved["customer_phone"] = normalize_phone_value(
+            resolved["customer_phone"])
         resolved["shipping_receiver_name"] = (
             resolved["shipping_receiver_name"]
             or resolved["customer_name"])
-        resolved["shipping_receiver_phone"] = normalize_phone(
+        resolved["shipping_receiver_phone"] = normalize_phone_value(
             resolved["shipping_receiver_phone"]
-            or resolved["customer_phone"] or "")
+            or resolved["customer_phone"])
         attrs["resolved"] = resolved
         return attrs
 
 
-class AdminOrderUpdateSerializer(serializers.Serializer):
+class AdminOrderUpdateSerializer(CustomerIdentityFieldsMixin):
     status_code = serializers.CharField(max_length=30, required=False)
     order_status_id = serializers.IntegerField(required=False)
-    customer_name = serializers.CharField(max_length=200, required=False)
-    customer_phone = serializers.CharField(max_length=20, required=False)
+    customer_name = serializers.CharField(max_length=200, required=False, allow_blank=True, allow_null=True)
+    customer_phone = serializers.CharField(max_length=20, required=False, allow_blank=True, allow_null=True)
     shipping_receiver_name = serializers.CharField(max_length=200,
-                                                   required=False)
+                                                   required=False, allow_blank=True, allow_null=True)
     shipping_receiver_phone = serializers.CharField(max_length=20,
-                                                    required=False)
+                                                    required=False, allow_blank=True, allow_null=True)
     shipping_address = serializers.CharField(required=False,
                                              allow_blank=True)
     address = serializers.CharField(required=False, allow_blank=True)
@@ -771,7 +842,22 @@ class AdminOrderUpdateSerializer(serializers.Serializer):
                 if not PHONE_RE.match(value):
                     raise serializers.ValidationError(
                         {field: "Enter a valid phone number."})
-                attrs[field] = normalize_phone(value)
+                attrs[field] = normalize_phone_value(value)
+        # Normalise contact identity inputs in place; presence of
+        # customer_id (incl. null = back to guest) or a contact pair
+        # reassigns the order's customer.
+        def pick(*keys):
+            for key in keys:
+                value = attrs.get(key)
+                if value not in (None, ""):
+                    return value.strip() if isinstance(value, str) else value
+            return None
+
+        if pick("contact_platform", "platform") or pick(
+                "contact_handle", "handle", "contact_value"):
+            identity = self.resolve_identity(attrs, pick)
+            attrs["contact_platform"] = identity["contact_platform"]
+            attrs["contact_handle"] = identity["contact_handle"]
         return attrs
 
 
@@ -1339,11 +1425,91 @@ class MoneyBagCreateSerializer(serializers.Serializer):
 
 
 class CustomerSerializer(serializers.ModelSerializer):
+    """Admin customer shape.  Stats/tier come from completed orders
+    (attached in bulk by api.customer_services.attach_stats; computed
+    on the fly for single objects)."""
+
+    contacts = serializers.SerializerMethodField()
+    tier = serializers.SerializerMethodField()
+    tier_label = serializers.SerializerMethodField()
+    completed_orders = serializers.SerializerMethodField()
+    total_product_amount = serializers.SerializerMethodField()
+    total_items = serializers.SerializerMethodField()
+    first_order_at = serializers.SerializerMethodField()
+    last_order_at = serializers.SerializerMethodField()
+    latest_address = serializers.SerializerMethodField()
+    possible_duplicates = serializers.SerializerMethodField()
+    is_guest = serializers.SerializerMethodField()
+
+    def _ensure(self, obj):
+        if not hasattr(obj, "_stats"):
+            from api import customer_services
+            customer_services.attach_stats([obj])
+            customer_services.attach_duplicates([obj])
+        return obj
+
+    @extend_schema_field(serializers.ListField(
+        child=serializers.DictField()))
+    def get_contacts(self, obj):
+        from api import customer_services
+        return customer_services.contacts_payload(self._ensure(obj))
+
+    @extend_schema_field(serializers.CharField())
+    def get_tier(self, obj):
+        return self._ensure(obj)._tier
+
+    @extend_schema_field(serializers.CharField())
+    def get_tier_label(self, obj):
+        from api.customer_services import TIER_LABELS
+        return TIER_LABELS[self._ensure(obj)._tier]
+
+    @extend_schema_field(serializers.IntegerField())
+    def get_completed_orders(self, obj):
+        return self._ensure(obj)._stats["completed_orders"]
+
+    @extend_schema_field(serializers.DecimalField(
+        max_digits=14, decimal_places=2))
+    def get_total_product_amount(self, obj):
+        return str(self._ensure(obj)._stats["total_product_amount"])
+
+    @extend_schema_field(serializers.FloatField())
+    def get_total_items(self, obj):
+        qty = self._ensure(obj)._stats["total_items"]
+        return int(qty) if qty == int(qty) else float(qty)
+
+    @extend_schema_field(serializers.DateTimeField(allow_null=True))
+    def get_first_order_at(self, obj):
+        value = self._ensure(obj)._stats["first_order_at"]
+        return value.isoformat() if value else None
+
+    @extend_schema_field(serializers.DateTimeField(allow_null=True))
+    def get_last_order_at(self, obj):
+        value = self._ensure(obj)._stats["last_order_at"]
+        return value.isoformat() if value else None
+
+    @extend_schema_field(serializers.CharField(allow_null=True))
+    def get_latest_address(self, obj):
+        return self._ensure(obj)._stats["latest_address"]
+
+    @extend_schema_field(serializers.ListField(
+        child=serializers.DictField()))
+    def get_possible_duplicates(self, obj):
+        self._ensure(obj)
+        return getattr(obj, "_possible_duplicates", [])
+
+    @extend_schema_field(serializers.BooleanField())
+    def get_is_guest(self, obj):
+        return False
+
     class Meta:
         model = Customer
         fields = ["id", "customer_code", "full_name", "phone", "email",
-                  "total_orders", "total_spent", "loyalty_points",
-                  "last_order_at", "is_active", "created_at"]
+                  "contacts", "tier", "tier_label", "completed_orders",
+                  "total_product_amount", "total_items", "loyalty_points",
+                  "note", "offer_note", "first_order_at", "last_order_at",
+                  "latest_address", "possible_duplicates", "is_guest",
+                  "total_orders", "total_spent", "is_active", "created_at",
+                  "updated_at"]
 
 
 class RedeemPointsSerializer(serializers.Serializer):

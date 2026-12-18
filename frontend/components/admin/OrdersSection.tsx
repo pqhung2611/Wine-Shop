@@ -22,6 +22,7 @@ import {
   asList,
   formatDate,
   formatVND,
+  parsePaginated,
   toNumber,
   unwrapEnvelope,
 } from "@/lib/api";
@@ -167,8 +168,12 @@ type ItemDraft = {
 };
 
 type OrderDraft = {
+  customerId: string;
   customerName: string;
   customerPhone: string;
+  contactPlatform: string;
+  contactHandle: string;
+  customerInfo: string;
   address: string;
   batchCode: string;
   saleStaff: string;
@@ -217,8 +222,12 @@ function draftFromOrder(o: Row): OrderDraft {
     return v === undefined ? "" : String(Math.round(toNumber(v)));
   };
   return {
+    customerId: String(pick(o, ["customer_id", "customer"]) ?? ""),
     customerName: String(pick(o, ["customer_name", "name"]) ?? ""),
     customerPhone: String(pick(o, ["customer_phone", "phone"]) ?? ""),
+    contactPlatform: String(pick(o, ["contact_platform"]) ?? ""),
+    contactHandle: String(pick(o, ["contact_handle"]) ?? ""),
+    customerInfo: "",
     address: String(pick(o, ["shipping_address", "address", "customer_address"]) ?? ""),
     batchCode: String(pick(o, ["batch_code", "batch"]) ?? ""),
     saleStaff: saleStaffName(o),
@@ -232,8 +241,12 @@ function draftFromOrder(o: Row): OrderDraft {
 }
 
 const emptyDraft = (): OrderDraft => ({
+  customerId: "",
   customerName: "",
   customerPhone: "",
+  contactPlatform: "",
+  contactHandle: "",
+  customerInfo: "",
   address: "",
   batchCode: "",
   saleStaff: "",
@@ -343,6 +356,57 @@ function StaffSelect({
   );
 }
 
+
+function CustomerPicker({ draft, set, onUnauthorized }: {
+  draft: OrderDraft;
+  set: (partial: Partial<OrderDraft>) => void;
+  onUnauthorized: () => void;
+}) {
+  const [q, setQ] = useState("");
+  const [results, setResults] = useState<Row[]>([]);
+  useEffect(() => {
+    if (q.trim().length < 2) return;
+    const t = window.setTimeout(() => {
+      apiFetch<unknown>(`/admin/customers/?search=${encodeURIComponent(q.trim())}&page_size=8`)
+        .then((data) => setResults(parsePaginated<Row>(data).rows))
+        .catch((err: unknown) => { if (is401(err)) onUnauthorized(); });
+    }, 350);
+    return () => window.clearTimeout(t);
+  }, [q, onUnauthorized]);
+  return (
+    <div className="mb-4">
+      <label className={labelCls}>
+        Chọn khách cũ (tìm theo tên / SĐT / Facebook / TikTok / Zalo)
+        <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Gõ để tìm khách, trống là khách mới/vãng lai" className={`${inputCls} mt-1.5`} />
+      </label>
+      {draft.customerInfo && <p className="mt-2 text-sm text-orange-300">{draft.customerInfo}</p>}
+      {results.length > 0 && (
+        <div className="mt-2 divide-y divide-emerald-100/10 rounded-2xl border border-emerald-100/15">
+          {results.map((c) => (
+            <button key={String(c.id)} type="button" className="flex w-full items-center justify-between gap-3 px-4 py-2.5 text-left text-sm hover:bg-white/5"
+              onClick={() => {
+                const contacts = Array.isArray(c.contacts) ? (c.contacts as Row[]) : [];
+                set({
+                  customerId: String(c.id ?? ""),
+                  customerName: String(c.full_name ?? ""),
+                  customerPhone: String(c.phone ?? ""),
+                  address: String(c.latest_address ?? draft.address),
+                  contactPlatform: String(contacts[0]?.platform ?? ""),
+                  contactHandle: String(contacts[0]?.handle ?? contacts[0]?.contact_value ?? ""),
+                  customerInfo: `${textOf(c.tier_label ?? c.tier)} · ${toNumber(c.loyalty_points)} điểm · ${toNumber(c.completed_orders)} đơn hoàn thành`,
+                });
+                setResults([]); setQ("");
+              }}>
+              <span>{textOf(c.full_name)} · {textOf(c.phone)}</span>
+              <span className="tabular-nums text-emerald-100/60">{textOf(c.tier_label ?? c.tier)} · {toNumber(c.loyalty_points)} điểm</span>
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
 function OrderForm({
   draft,
   setDraft,
@@ -372,9 +436,10 @@ function OrderForm({
 
   return (
     <div>
+      <CustomerPicker draft={draft} set={set} onUnauthorized={onUnauthorized} />
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
         <label className={labelCls}>
-          Tên khách *
+          Tên khách (trống = khách vãng lai)
           <input
             value={draft.customerName}
             onChange={(e) => set({ customerName: e.target.value })}
@@ -383,7 +448,7 @@ function OrderForm({
           />
         </label>
         <label className={labelCls}>
-          Số điện thoại *
+          Số điện thoại (không bắt buộc)
           <input
             value={draft.customerPhone}
             onChange={(e) => set({ customerPhone: e.target.value })}
@@ -391,6 +456,19 @@ function OrderForm({
             inputMode="tel"
             className={`${inputCls} mt-1.5`}
           />
+        </label>
+        <label className={labelCls}>
+          Kênh liên hệ (nếu không có SĐT)
+          <select value={draft.contactPlatform} onChange={(e) => set({ contactPlatform: e.target.value })} className={`${inputCls} mt-1.5`}>
+            <option value="">Không có / khách vãng lai</option>
+            <option value="Facebook">Facebook</option>
+            <option value="TikTok">TikTok</option>
+            <option value="Zalo">Zalo</option>
+          </select>
+        </label>
+        <label className={labelCls}>
+          Tên tài khoản trên kênh
+          <input value={draft.contactHandle} onChange={(e) => set({ contactHandle: e.target.value })} placeholder="VD: Nguyễn Văn A" className={`${inputCls} mt-1.5`} />
         </label>
         <label className={labelCls}>
           Đợt (batch)
@@ -646,8 +724,11 @@ export default function OrdersSection({
       const delivery = staffByName(draft.deliveryStaff);
       const cash = staffByName(draft.cashHolder);
       return {
-        customer_name: draft.customerName.trim(),
+        ...(draft.customerId ? { customer_id: Number(draft.customerId) } : {}),
+        customer_name: draft.customerName.trim() || "Khách vãng lai",
         customer_phone: draft.customerPhone.trim(),
+        contact_platform: draft.contactPlatform,
+        contact_handle: draft.contactHandle.trim(),
         shipping_address: draft.address.trim(),
         batch_code: draft.batchCode.trim(),
         ...(draft.saleStaff
@@ -688,10 +769,7 @@ export default function OrdersSection({
   );
 
   const validate = (draft: OrderDraft, requirePhone = false): string | null => {
-    if (!draft.customerName.trim()) return "Vui lòng nhập tên khách hàng.";
-    if (requirePhone && !draft.customerPhone.trim()) {
-      return "Vui lòng nhập số điện thoại khách hàng.";
-    }
+    void requirePhone; // guest / social-contact customers need no phone
     if (!draft.items.some((i) => i.variantId)) {
       return "Vui lòng chọn ít nhất một sản phẩm (hoặc combo/gift box).";
     }
@@ -699,7 +777,7 @@ export default function OrdersSection({
   };
 
   const createOrder = async () => {
-    const problem = validate(createDraft, true);
+    const problem = validate(createDraft);
     if (problem) return setError(problem);
     setSaving(true);
     setMsg(null);

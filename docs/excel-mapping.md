@@ -90,7 +90,7 @@ header accepts `batch_code`/`batch`, `purchase_staff_id`,
 | Money Bag capital (vốn) / withdrawals (rút) | `money_bag_transactions` *(extra table, deviation)* type `CAPITAL` / `WITHDRAWAL` |
 | Chuyển quỹ between people / nộp quỹ | `money_bag_transactions` type `FUND_TRANSFER`, `from_staff_id` → `to_staff_id` (`to_staff` null = into the Money Bag). Order-level remittance is `orders.cash_remitted_at` |
 | Money Bag balance | `capital + fund_received − withdrawals` via `GET /api/admin/reports/money-bag/` |
-| Loyalty points by phone: earn | 1 point per `LOYALTY_POINTS_VND_PER_POINT` VND (default 10,000; env + `system_settings`) of line subtotal, credited to `customers.loyalty_points` at order creation, reversed on cancel/return, re-credited on reopen. Public `POST /api/orders/` returns `points_earned` + `customer_loyalty_points` |
+| Loyalty points: earn | 1 point per `LOYALTY_POINTS_VND_PER_POINT` VND (default 10,000; env + `system_settings`) of `product_total` (shipping excluded), credited to `customers.loyalty_points` **only when the order reaches COMPLETED**, reversed by the exact credited amount (`orders.loyalty_points_awarded`) on leaving COMPLETED/cancel. Every earn/reverse/redeem writes `loyalty_point_transactions`. Guest orders (`customer_id` null) earn nothing until assigned to a customer. Identity: phone (nullable, unique when present) OR Facebook/TikTok/Zalo `customer_contacts` (normalised handle) OR explicit `customer_id`; tier Mới/Quen/VIP is computed from completed orders/product_total with `system_settings` thresholds |
 | Redeem points for product | `POST /api/admin/customers/<id>/redeem-points/` `{points, product_variant_id?, quantity?}` deducts balance, optionally creates a 0-total redemption order, writes `audit_logs` (`POINTS_REDEEMED`/`POINTS_REVERSED`). `GET /api/admin/customers/?search=<phone>` |
 
 ## Reports API
@@ -116,7 +116,12 @@ migrations and are the **only** deviations:
 
 1. `orders.cash_remitted_at` — ĐÃ CHUYỂN QUỸ timestamp;
    `orders.batch_code` — Đợt (sales batch, mirrors `purchases.batch_code`).
-2. `order_items.points_earned`, `customers.loyalty_points` — loyalty.
+2. `order_items.points_earned`, `customers.loyalty_points`,
+   `customers.offer_note`, `orders.loyalty_points_awarded`,
+   `customer_contacts.normalized_value`, and the
+   `loyalty_point_transactions` ledger table — loyalty/customer identity.
+   `customers.phone` and `orders.customer_id` are nullable
+   (contact-only profiles / guest orders).
 3. `purchases.batch_code`, `purchases.cash_returned_at`,
    `purchase_items.discount_amount` — đợt / đã chuyển lại / discount.
 4. New table `money_bag_transactions` (53rd table) — capital,

@@ -23,7 +23,7 @@ from rest_framework.throttling import ScopedRateThrottle
 from drf_spectacular.utils import extend_schema
 from rest_framework.views import APIView
 
-from api import batches, querying, services
+from api import batches, customer_services, querying, services
 from api.serializers import (
     AdjustmentCreateSerializer,
     TransferSerializer,
@@ -148,8 +148,9 @@ def bundle_configuration_response(exc):
 
 
 def points_for_subtotal(subtotal):
-    rate = getattr(settings, "LOYALTY_POINTS_VND_PER_POINT", 10000) or 10000
-    return int(Decimal(subtotal or 0) // Decimal(rate))
+    # Kept for compatibility; points are credited on COMPLETED based
+    # on product_total via customer_services.
+    return customer_services.points_for_product_total(subtotal)
 
 
 def audit(request, module, entity, entity_id, action, new_data=None):
@@ -189,10 +190,17 @@ def order_queryset():
             .select_related("order_status", "order_source", "customer",
                             "sale_staff", "delivery_staff",
                             "cash_collector_staff")
-            .prefetch_related(Prefetch(
-                "items",
-                queryset=OrderItem.objects.filter(
-                    deleted_at__isnull=True).order_by("id"))))
+            .prefetch_related(
+                Prefetch(
+                    "items",
+                    queryset=OrderItem.objects.filter(
+                        deleted_at__isnull=True).order_by("id")),
+                Prefetch(
+                    "customer__contacts",
+                    queryset=customer_services.CustomerContact.objects
+                    .filter(deleted_at__isnull=True)
+                    .select_related("contact_platform")
+                    .order_by("-is_primary", "id"))))
 
 
 def fetch_order_variants(variant_ids, public=False):
@@ -249,7 +257,8 @@ def build_order_lines(items_data, variants,
             "variant": variant, "quantity": quantity,
             "unit_price": unit_price, "discount_amount": discount,
             "subtotal": line_subtotal,
-            "points_earned": points_for_subtotal(line_subtotal),
+            # Credited only when the order completes.
+            "points_earned": 0,
             "note": note,
         })
     # Bundle lines must have components configured (stock itself is
@@ -432,32 +441,38 @@ class PublicOrderCreateView(APIView):
             # member's warehouse.
             lines, subtotal, _ = build_order_lines(data["items"], variants)
             with transaction.atomic():
-                customer = Customer.objects.filter(
-                    phone=data["customer_phone"],
-                    deleted_at__isnull=True).first()
-                if customer is None:
-                    customer = Customer.objects.create(
-                        customer_code=services.next_code(
-                            Customer, "customer_code", "CUS", width=7),
-                        full_name=data["customer_name"],
-                        phone=data["customer_phone"],
-                        email=data.get("customer_email") or None,
-                    )
-                elif data.get("customer_email") and not customer.email:
-                    customer.email = data["customer_email"]
-                    customer.save(update_fields=["email", "updated_at"])
-
+                # Identity: customer_id / phone / platform+handle
+                # resolve-or-create a profile; none = guest order.
+                customer = customer_services.resolve_customer(
+                    customer_id=data.get("customer_id"),
+                    phone=data.get("customer_phone"),
+                    platform=data.get("contact_platform"),
+                    handle=data.get("contact_handle"),
+                    full_name=data.get("customer_name"),
+                    email=data.get("customer_email") or None)
+                customer_name = data.get("customer_name") or (
+                    customer.full_name if customer else "Khách lẻ")
+                customer_phone = data.get("customer_phone") or (
+                    customer.phone if customer else None)
+                shipping_address = data.get("shipping_address") or \
+                    customer_services.latest_address_for(customer)
+                if not shipping_address:
+                    raise customer_services.CustomerIdentityError(
+                        "Thiếu địa chỉ giao hàng.",
+                        {"shipping_address": "This field is required."})
                 order = Order.objects.create(
                     order_no=services.next_code(Order, "order_no", "SO"),
                     customer=customer,
                     order_status=services.get_or_create_lookup(
                         OrderStatus, "NEW", services.ORDER_STATUS_NAMES["NEW"]),
                     order_source=resolve_order_source("WEBSITE"),
-                    customer_name=data["customer_name"],
-                    customer_phone=data["customer_phone"],
-                    shipping_receiver_name=data["shipping_receiver_name"],
-                    shipping_receiver_phone=data["shipping_receiver_phone"],
-                    shipping_address=data["shipping_address"],
+                    customer_name=customer_name,
+                    customer_phone=customer_phone,
+                    shipping_receiver_name=(
+                        data["shipping_receiver_name"] or customer_name),
+                    shipping_receiver_phone=(
+                        data["shipping_receiver_phone"] or customer_phone),
+                    shipping_address=shipping_address,
                     order_date=timezone.now(),
                     product_subtotal=subtotal,
                     discount_amount=Decimal("0"),
@@ -480,15 +495,11 @@ class PublicOrderCreateView(APIView):
                         note=line["note"],
                     ) for line in lines
                 ])
-                points_earned = sum(line["points_earned"] for line in lines)
-                Customer.objects.filter(pk=customer.pk).update(
-                    total_orders=(customer.total_orders or 0) + 1,
-                    total_spent=services.money(
-                        (customer.total_spent or 0) + subtotal),
-                    loyalty_points=F("loyalty_points") + points_earned,
-                    last_order_at=order.order_date,
-                )
-                customer.refresh_from_db()
+                # No points/totals yet: credited on COMPLETED only.
+        except customer_services.CustomerIdentityError as exc:
+            return ApiResponse.error(
+                message=exc.message, errors=exc.errors,
+                status_code=status.HTTP_400_BAD_REQUEST)
         except services.BundleConfigurationError as exc:
             return bundle_configuration_response(exc)
         except services.OrderWorkflowError as exc:
@@ -497,7 +508,11 @@ class PublicOrderCreateView(APIView):
         services.send_order_notification(order)
         order = order_queryset().get(pk=order.pk)
         data = OrderSerializer(order).data
-        data["customer_loyalty_points"] = customer.loyalty_points
+        # Public response must not echo the profile's contact handle.
+        data.pop("contact_platform", None)
+        data.pop("contact_handle", None)
+        data["customer_loyalty_points"] = \
+            customer.loyalty_points if customer else 0
         # Kept for client compatibility; stock moves at completion now.
         data["stock_allocations"] = []
         return ApiResponse.success(
@@ -631,7 +646,9 @@ class AdminOrderListView(APIView):
                 | Q(shipping_receiver_phone__icontains=search)
                 | Q(batch_code__icontains=search)
                 | Q(items__sku_snapshot__icontains=search)
-                | Q(items__product_name_snapshot__icontains=search))
+                | Q(items__product_name_snapshot__icontains=search)
+                | Q(customer__contacts__normalized_value__icontains=
+                    search.lower()))
         qs = querying.apply_date_range(qs, request, "order_date")
         qs = querying.apply_staff(
             qs, request,
@@ -666,6 +683,13 @@ class AdminOrderListView(APIView):
         if source:
             qs = qs.filter(
                 order_source__code=canonical_source_code(source))
+        guest = querying.bool_param(request, "guest", "is_guest",
+                                   "guest_only")
+        if guest is not None:
+            qs = qs.filter(customer__isnull=guest)
+        customer_id = querying.int_param(request, "customer_id")
+        if customer_id is not None:
+            qs = qs.filter(customer_id=customer_id)
         qs = qs.distinct()
         qs = querying.apply_sort(qs, request, ORDER_SORTS,
                                  default=["-order_date", "-id"])
@@ -719,16 +743,6 @@ class AdminOrderListView(APIView):
                 errors={"items": f"Unknown product_variant_id(s): "
                                  f"{missing}"},
                 status_code=status.HTTP_400_BAD_REQUEST)
-        customer = None
-        if data.get("customer_id"):
-            customer = Customer.objects.filter(
-                pk=data["customer_id"], deleted_at__isnull=True).first()
-            if customer is None:
-                return ApiResponse.error(
-                    message="Khách hàng không tồn tại.",
-                    errors={"customer_id": "Customer not found."},
-                    status_code=status.HTTP_400_BAD_REQUEST)
-
         batch_code, batch_error = batches.resolve_batch_code(
             data.get("batch_code"))
         if batch_error:
@@ -741,19 +755,20 @@ class AdminOrderListView(APIView):
                 subtotal, line_discounts, data["discount_amount"],
                 data["shipping_fee"])
             with transaction.atomic():
-                if customer is None:
-                    customer = Customer.objects.filter(
-                        phone=data["customer_phone"],
-                        deleted_at__isnull=True).first()
-                if customer is None:
-                    customer = Customer.objects.create(
-                        customer_code=services.next_code(
-                            Customer, "customer_code", "CUS", width=7),
-                        full_name=data["customer_name"],
-                        phone=data["customer_phone"],
-                        email=data.get("customer_email") or None)
-                customer_name = data["customer_name"] or customer.full_name
-                customer_phone = data["customer_phone"] or customer.phone
+                # customer_id / phone / platform+handle resolve-or-
+                # create a profile; no identity = guest walk-in order.
+                customer = customer_services.resolve_customer(
+                    customer_id=data.get("customer_id"),
+                    phone=data.get("customer_phone"),
+                    platform=data.get("contact_platform"),
+                    handle=data.get("contact_handle"),
+                    full_name=data.get("customer_name"),
+                    email=data.get("customer_email") or None,
+                    user=request.user)
+                customer_name = data["customer_name"] or (
+                    customer.full_name if customer else "Khách lẻ")
+                customer_phone = data["customer_phone"] or (
+                    customer.phone if customer else None)
                 order = Order.objects.create(
                     order_no=services.next_code(Order, "order_no", "SO"),
                     customer=customer,
@@ -767,7 +782,8 @@ class AdminOrderListView(APIView):
                         data["shipping_receiver_name"] or customer_name),
                     shipping_receiver_phone=(
                         data["shipping_receiver_phone"] or customer_phone),
-                    shipping_address=data["shipping_address"] or "",
+                    shipping_address=data["shipping_address"] or
+                    customer_services.latest_address_for(customer) or "",
                     order_date=data["order_date"] or timezone.now(),
                     delivery_date=data["delivery_date"],
                     sale_staff=staff["sale_staff_id"],
@@ -795,16 +811,18 @@ class AdminOrderListView(APIView):
                         note=line["note"],
                         created_by=request.user, updated_by=request.user)
                     for line in lines])
-                points_earned = sum(line["points_earned"] for line in lines)
-                Customer.objects.filter(pk=customer.pk).update(
-                    total_orders=F("total_orders") + 1,
-                    total_spent=F("total_spent") + order_total,
-                    loyalty_points=F("loyalty_points") + points_earned,
-                    last_order_at=order.order_date)
+                # No points/totals yet: credited on COMPLETED only;
+                # guest orders never earn points.
                 audit(request, "ORDER", "orders", order.id, "CREATED",
                       {"order_no": order.order_no,
                        "source_code": source.code,
-                       "batch_code": order.batch_code})
+                       "batch_code": order.batch_code,
+                       "customer_id": order.customer_id,
+                       "is_guest": order.customer_id is None})
+        except customer_services.CustomerIdentityError as exc:
+            return ApiResponse.error(
+                message=exc.message, errors=exc.errors,
+                status_code=status.HTTP_400_BAD_REQUEST)
         except services.BundleConfigurationError as exc:
             return bundle_configuration_response(exc)
         except services.OrderWorkflowError as exc:
@@ -972,9 +990,34 @@ class AdminOrderDetailView(APIView):
                          .select_related("order_status", "order_source",
                                          "delivery_staff")
                          .get(pk=pk, deleted_at__isnull=True))
-                points_before = sum(
-                    item.points_earned for item in
-                    order.items.filter(deleted_at__isnull=True))
+                old_customer_id = order.customer_id
+                old_awarded = order.loyalty_points_awarded or 0
+                old_product_total = order.product_total
+                # Optional customer reassignment: explicit customer_id
+                # (null = back to guest) or a contact pair resolving
+                # to a profile.  Snapshot phone edits alone do not
+                # reassign identity.
+                if data.get("contact_platform"):
+                    order.customer = customer_services.resolve_customer(
+                        customer_id=data.get("customer_id"),
+                        phone=None,
+                        platform=data.get("contact_platform"),
+                        handle=data.get("contact_handle"),
+                        full_name=data.get("customer_name")
+                        or order.customer_name,
+                        user=request.user)
+                elif "customer_id" in data:
+                    if data.get("customer_id"):
+                        reassigned = Customer.objects.filter(
+                            pk=data["customer_id"],
+                            deleted_at__isnull=True).first()
+                        if reassigned is None:
+                            raise customer_services.CustomerIdentityError(
+                                "Khách hàng không tồn tại.",
+                                {"customer_id": "Customer not found."})
+                        order.customer = reassigned
+                    else:
+                        order.customer = None
 
                 # Leaving COMPLETED (or cancelling a legacy order that
                 # was deducted at creation) restocks the exact ledger.
@@ -990,9 +1033,14 @@ class AdminOrderDetailView(APIView):
                               "shipping_receiver_phone",
                               "customer_note"):
                     if field in data:
-                        setattr(order, field, data[field] or None
-                                if field == "customer_note"
-                                else data[field])
+                        value = data[field]
+                        if field in ("customer_phone",
+                                     "shipping_receiver_phone",
+                                     "customer_note"):
+                            value = value or None
+                        elif not value:
+                            continue  # blank name = keep snapshot
+                        setattr(order, field, value)
                 if "shipping_address" in data or "address" in data:
                     order.shipping_address = (
                         data.get("shipping_address")
@@ -1079,28 +1127,37 @@ class AdminOrderDetailView(APIView):
                 order.updated_by = request.user
                 order.save()
 
-                # Loyalty points: credited while not cancelled.
-                points_after = sum(
-                    item.points_earned for item in
-                    order.items.filter(deleted_at__isnull=True))
+                # Loyalty points: credited only while COMPLETED
+                # (product_total, shipping excluded), reversed by the
+                # exact credited amount on leaving COMPLETED/cancel,
+                # transferred on customer reassignment; guests earn
+                # nothing.  Every move writes a ledger row.
                 final = target or current
-                credited_before = 0 if current == "CANCELLED" \
-                    else points_before
-                credited_after = 0 if final == "CANCELLED" \
-                    else points_after
-                delta = credited_after - credited_before
-                if delta:
-                    Customer.objects.filter(pk=order.customer_id).update(
-                        loyalty_points=F("loyalty_points") + delta)
+                awarded = customer_services.sync_order_points(
+                    order, old_customer_id=old_customer_id,
+                    old_awarded=old_awarded, final_status_code=final,
+                    old_status_code=current,
+                    product_total_changed=(
+                        services.money(order.product_total)
+                        != services.money(old_product_total)),
+                    user=request.user)
+                if awarded != old_awarded or \
+                        order.customer_id != old_customer_id:
                     audit(request, "CUSTOMER", "customers",
-                          order.customer_id,
-                          "POINTS_EARNED" if delta > 0
+                          order.customer_id or old_customer_id,
+                          "POINTS_EARNED" if awarded > old_awarded
                           else "POINTS_REVERSED",
-                          {"order_no": order.order_no, "points": delta})
+                          {"order_no": order.order_no,
+                           "points_awarded": awarded,
+                           "previous_points_awarded": old_awarded})
                 audit(request, "ORDER", "orders", order.id, "UPDATED",
                       {"order_no": order.order_no,
                        "from_status": current_code,
                        "to_status": target or current_code})
+        except customer_services.CustomerIdentityError as exc:
+            return ApiResponse.error(
+                message=exc.message, errors=exc.errors,
+                status_code=status.HTTP_400_BAD_REQUEST)
         except services.InsufficientStockError as exc:
             return insufficient_stock_response(exc)
         except services.BundleConfigurationError as exc:
@@ -2463,31 +2520,6 @@ class AdminTransferDetailView(APIView):
 # ---------------------------------------------------------------------------
 # Customers + loyalty points
 # ---------------------------------------------------------------------------
-class AdminCustomerListView(APIView):
-    serializer_class = CustomerSerializer
-    permission_classes = [IsStaff]
-
-    def get(self, request):
-        qs = Customer.objects.filter(deleted_at__isnull=True)
-        search = request.query_params.get("search") \
-            or request.query_params.get("phone") \
-            or request.query_params.get("q")
-        if search:
-            qs = qs.filter(Q(phone__icontains=search)
-                           | Q(full_name__icontains=search)
-                           | Q(customer_code__icontains=search)
-                           | Q(email__icontains=search))
-        qs = querying.apply_date_range(qs, request, "created_at")
-        qs = querying.apply_sort(
-            qs, request,
-            {"created_at": "created_at", "full_name": "full_name",
-             "total_spent": "total_spent", "total_orders": "total_orders",
-             "loyalty_points": "loyalty_points",
-             "last_order_at": "last_order_at", "id": "id"},
-            default=["-created_at", "-id"])
-        return paginate(request, self, qs, CustomerSerializer)
-
-
 class AdminCustomerRedeemPointsView(APIView):
     serializer_class = CustomerSerializer
     permission_classes = [IsStaff]
@@ -2527,9 +2559,6 @@ class AdminCustomerRedeemPointsView(APIView):
                     message="Insufficient loyalty points.",
                     errors={"points": f"Balance is {customer.loyalty_points}."},
                     status_code=status.HTTP_400_BAD_REQUEST)
-            Customer.objects.filter(pk=customer.pk).update(
-                loyalty_points=F("loyalty_points") - data["points"])
-            customer.refresh_from_db()
             order = None
             if variant is not None:
                 quantity = Decimal(data["quantity"])
@@ -2583,12 +2612,26 @@ class AdminCustomerRedeemPointsView(APIView):
                     stock_deducted_warehouse_id=(
                         next(iter(warehouse_ids))
                         if len(warehouse_ids) == 1 else None))
+            # Ledger row for the redemption (history + balance).
+            customer_services.apply_points(
+                customer, -data["points"],
+                customer_services.LoyaltyPointTransaction
+                .TransactionType.REDEEM,
+                order=order, user=request.user,
+                note=(f"Đổi {data['points']} điểm tích lũy"
+                      + (f". {data['note']}" if data.get("note") else "")))
+            customer.refresh_from_db()
+            customer_services.recompute_customer_totals(customer.id)
             audit(request, "CUSTOMER", "customers", customer.id,
                   "POINTS_REDEEMED",
                   {"points": data["points"],
                    "order_no": order.order_no if order else None,
                    "sku": variant.sku if variant else None})
+        customer_services.attach_stats([customer])
+        customer_services.attach_duplicates([customer])
         result = CustomerSerializer(customer).data
+        result["points_history"] = \
+            customer_services.points_history_payload(customer)
         result["points_redeemed"] = data["points"]
         result["stock_allocations"] = services.public_allocations(
             allocations)

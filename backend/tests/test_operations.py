@@ -103,9 +103,10 @@ class OperationsTests(TestCase):
                             format="json")
         self.assertEqual(created.status_code, 201, created.data)
         data = created.data["data"]
-        # 2 x 400,000 = 800,000 -> 80 points at 10,000 VND/point.
-        self.assertEqual(data["points_earned"], 80)
-        self.assertEqual(data["customer_loyalty_points"], 80)
+        # Points are credited only on COMPLETED: 2 x 400,000 =
+        # 800,000 product_total -> 80 points at completion.
+        self.assertEqual(data["points_earned"], 0)
+        self.assertEqual(data["customer_loyalty_points"], 0)
         # Excel flags are gone from the serializer.
         self.assertNotIn("flags", data)
         self.assertNotIn("is_confirmed", data)
@@ -129,6 +130,8 @@ class OperationsTests(TestCase):
                 {"status_code": code}, format="json")
             self.assertEqual(patched.status_code, 200, patched.data)
         self.assertEqual(patched.data["data"]["status_code"], "COMPLETED")
+        self.assertEqual(patched.data["data"]["points_earned"], 80)
+        self.assertEqual(Customer.objects.get().loyalty_points, 80)
         self.assertEqual(self._stock(self.wh_hung), Decimal("8"))
         # Cancelling restocks and reverses loyalty points.
         self.client.patch(f"/api/admin/orders/{order_id}/",
@@ -139,8 +142,16 @@ class OperationsTests(TestCase):
     def test_redeem_points_for_product(self):
         add_stock(self.variant, "10")
         anon = APIClient()
-        anon.post("/api/orders/", order_payload(self.variant.id),
-                  format="json")
+        created = anon.post("/api/orders/", order_payload(self.variant.id),
+                            format="json")
+        order_id = created.data["data"]["id"]
+        # Points land only when the order completes.
+        self.client.patch(f"/api/admin/orders/{order_id}/",
+                          {"delivery_staff_id": self.staff_hung.id},
+                          format="json")
+        for code in ("CONFIRMED", "PREPARING", "SHIPPING", "COMPLETED"):
+            self.client.patch(f"/api/admin/orders/{order_id}/",
+                              {"status_code": code}, format="json")
         customer = Customer.objects.get()
         self.assertEqual(customer.loyalty_points, 80)
         response = self.client.post(

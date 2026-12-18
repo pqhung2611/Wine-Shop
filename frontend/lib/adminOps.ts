@@ -89,10 +89,10 @@ export function buildStaffDirectory(sources: {
     );
   }
   for (const r of sources.warehouseRows ?? []) {
-    const ownerName = nameOfPerson(pick(r, ["owner", "staff", "manager", "user"]));
+    const ownerName = nameOfPerson(pick(r, ["manager_staff_name", "manager_staff", "owner", "staff", "manager", "user"]));
     const warehouseName = String(pick(r, ["name", "warehouse_name"]) ?? "");
     // Warehouse-per-person: the warehouse is named after / owned by staff.
-    upsert(ownerName || warehouseName, idOf(pick(r, ["owner_id", "staff_id", "user_id"])), idOf(r.id));
+    upsert(ownerName || warehouseName.replace(/^Kho\s+/i, ""), idOf(pick(r, ["manager_staff_id", "owner_id", "staff_id", "user_id"])), idOf(r.id));
   }
   for (const r of sources.inventory ?? []) {
     const warehouseName = nameOfPerson(pick(r, ["warehouse_name", "warehouse", "owner_name", "staff_name"]));
@@ -115,7 +115,15 @@ export function buildStaffDirectory(sources: {
     const i = FALLBACK_STAFF.findIndex((s) => normalizeName(s) === normalizeName(name));
     return i === -1 ? FALLBACK_STAFF.length : i;
   };
-  return Array.from(byKey.values()).sort((a, b) => rank(a.name) - rank(b.name));
+  const seenWarehouse = new Set<number>();
+  return Array.from(byKey.values())
+    .sort((a, b) => rank(a.name) - rank(b.name))
+    .filter((m) => {
+      if (m.warehouseId === null) return true;
+      if (seenWarehouse.has(m.warehouseId)) return false;
+      seenWarehouse.add(m.warehouseId);
+      return true;
+    });
 }
 
 export type OrderFlags = {

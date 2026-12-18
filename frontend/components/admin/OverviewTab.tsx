@@ -25,6 +25,7 @@ export type AdminTabId =
   | "transfer"
   | "purchase"
   | "catalog"
+  | "customers"
   | "bundles"
   | "masterdata"
   | "recipes"
