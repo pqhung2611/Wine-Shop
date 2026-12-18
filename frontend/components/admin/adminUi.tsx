@@ -7,7 +7,7 @@
  * controls, rounded-full buttons).
  */
 
-import { CircleAlert, LoaderCircle } from "lucide-react";
+import { CircleAlert, Inbox } from "lucide-react";
 import { ApiError } from "@/lib/api";
 import { idOf, pick, type Row } from "@/lib/adminOps";
 
@@ -177,20 +177,91 @@ export function Notice({
   );
 }
 
-export function LoadingRow({ label }: { label: string }) {
+/**
+ * Skeleton danh sách dùng chung: các thanh pulse mô phỏng dòng bảng
+ * (text trái, số phải) để layout không nhảy khi dữ liệu về.
+ * Dùng cho mọi danh sách admin chính qua LoadingRow.
+ */
+export function TableSkeleton({
+  label,
+  rows = 6,
+}: {
+  label: string;
+  rows?: number;
+}) {
+  const widths = ["w-2/5", "w-3/5", "w-1/3", "w-1/2", "w-2/5", "w-3/5", "w-1/3", "w-1/2"];
   return (
-    <p className="flex items-center justify-center gap-2 rounded-3xl border border-dashed border-emerald-100/20 py-14 text-sm text-emerald-100/60">
-      <LoaderCircle className="size-5 animate-spin" aria-hidden /> {label}
-    </p>
+    <div
+      role="status"
+      aria-label={label}
+      className="overflow-hidden rounded-3xl border border-emerald-400/15 bg-[#0b1f13]"
+    >
+      <div aria-hidden className="border-b border-emerald-400/15 px-4 py-3.5">
+        <div className="h-3.5 w-32 animate-pulse rounded-full bg-orange-500/25" />
+      </div>
+      <ul aria-hidden className="divide-y divide-white/5">
+        {Array.from({ length: rows }, (_, i) => (
+          <li key={i} className="flex items-center gap-4 px-4 py-3.5">
+            <span className="size-10 shrink-0 animate-pulse rounded-2xl bg-white/[0.06]" />
+            <span className="min-w-0 flex-1 space-y-2">
+              <span
+                className={`block h-3.5 ${widths[i % widths.length]} animate-pulse rounded-full bg-white/[0.09]`}
+              />
+              <span className="block h-3 w-1/4 animate-pulse rounded-full bg-white/[0.05]" />
+            </span>
+            <span className="hidden h-3.5 w-20 shrink-0 animate-pulse rounded-full bg-white/[0.07] sm:block" />
+            <span className="h-3.5 w-16 shrink-0 animate-pulse rounded-full bg-orange-500/20" />
+          </li>
+        ))}
+      </ul>
+      <p className="sr-only">{label}</p>
+    </div>
   );
 }
 
-export function EmptyRow({ label }: { label: string }) {
+export function LoadingRow({ label }: { label: string }) {
+  return <TableSkeleton label={label} />;
+}
+
+/**
+ * Trạng thái trống dùng chung: icon trong vòng tròn, tiêu đề rõ,
+ * gợi ý hành động tiếp theo và nút tùy chọn (xóa bộ lọc / thêm mới).
+ */
+export function EmptyState({
+  label,
+  hint,
+  action,
+}: {
+  label: string;
+  hint?: string;
+  action?: React.ReactNode;
+}) {
   return (
-    <p className="rounded-3xl border border-dashed border-emerald-100/20 py-14 text-center text-sm text-emerald-100/60">
-      {label}
-    </p>
+    <div className="flex flex-col items-center rounded-3xl border border-dashed border-emerald-100/20 bg-[#0b1f13]/60 px-5 py-12 text-center sm:py-14">
+      <span className="flex size-14 items-center justify-center rounded-full bg-orange-500/10 ring-1 ring-orange-500/25">
+        <Inbox className="size-7 text-orange-400" aria-hidden />
+      </span>
+      <p className="mt-4 max-w-prose text-base font-bold text-emerald-50">{label}</p>
+      {hint && (
+        <p className="mt-1.5 max-w-prose text-sm leading-relaxed text-emerald-100/55">
+          {hint}
+        </p>
+      )}
+      {action && <div className="mt-5 flex flex-wrap justify-center gap-3">{action}</div>}
+    </div>
   );
+}
+
+export function EmptyRow({
+  label,
+  hint,
+  action,
+}: {
+  label: string;
+  hint?: string;
+  action?: React.ReactNode;
+}) {
+  return <EmptyState label={label} hint={hint} action={action} />;
 }
 
 export function Toggle({

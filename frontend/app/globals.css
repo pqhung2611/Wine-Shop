@@ -298,3 +298,59 @@ label { text-align: left; }
 .prose, .max-w-prose { text-align: left; }
 
 body { font-variant-numeric: tabular-nums; }
+
+/* ------------------------------------------------------------------ */
+/* Admin light theme: admin is authored dark (emerald-950 + orange);   */
+/* .admin-light remaps that palette to a light scheme. Scoped to the   */
+/* admin shell only — the storefront is never affected. Toggle +       */
+/* persistence live in app/admin/page.tsx (localStorage).              */
+/* ------------------------------------------------------------------ */
+.admin-shell.admin-light {
+  background-color: #f2f5f1;
+  color: #14231a;
+  color-scheme: light;
+}
+.admin-shell.admin-light [class*="bg-[#06120b]"] { background-color: #edf2ec; }
+.admin-shell.admin-light [class*="bg-[#0b1f13]"],
+.admin-shell.admin-light [class*="bg-[#081a10]"] { background-color: #ffffff; }
+.admin-shell.admin-light [class*="bg-[#04120a]"] { background-color: #e6efe6; }
+.admin-shell.admin-light input[class*="bg-[#06120b]"],
+.admin-shell.admin-light select[class*="bg-[#06120b]"],
+.admin-shell.admin-light textarea[class*="bg-[#06120b]"] { background-color: #ffffff; }
+.admin-shell.admin-light [class~="bg-black/25"],
+.admin-shell.admin-light [class~="bg-black/20"] { background-color: #eef2ec; }
+.admin-shell.admin-light [class~="bg-white/10"],
+.admin-shell.admin-light [class~="bg-white/[0.03]"],
+.admin-shell.admin-light [class~="bg-white/[0.05]"],
+.admin-shell.admin-light [class~="bg-white/[0.06]"],
+.admin-shell.admin-light [class~="bg-white/[0.07]"],
+.admin-shell.admin-light [class~="bg-white/[0.09]"] { background-color: #e7eee7; }
+.admin-shell.admin-light [class~="hover:bg-white/5"]:hover,
+.admin-shell.admin-light [class~="hover:bg-white/10"]:hover,
+.admin-shell.admin-light [class~="hover:bg-white/[0.02]"]:hover { background-color: #e0eae0; }
+.admin-shell.admin-light [class*="text-emerald-50"],
+.admin-shell.admin-light [class~="text-white"],
+.admin-shell.admin-light [class~="text-orange-50"] { color: #14231a; }
+.admin-shell.admin-light [class*="text-emerald-100"] { color: #43564a; }
+.admin-shell.admin-light [class*="placeholder:text-emerald-100"]::placeholder { color: #7d8f83; }
+.admin-shell.admin-light [class~="text-orange-200"],
+.admin-shell.admin-light [class~="text-orange-300"] { color: #c2410c; }
+.admin-shell.admin-light [class~="text-orange-400"] { color: #d9480f; }
+.admin-shell.admin-light [class~="text-emerald-300"] { color: #047857; }
+.admin-shell.admin-light [class*="border-emerald-400"],
+.admin-shell.admin-light [class*="border-emerald-100"],
+.admin-shell.admin-light [class~="border-white/5"] { border-color: #d5dfd5; }
+.admin-shell.admin-light [class~="divide-white/5"] > *,
+.admin-shell.admin-light [class~="divide-emerald-100/10"] > * { border-color: #e0e8e0; }
+.admin-shell.admin-light option { background-color: #ffffff; color: #14231a; }
+.admin-shell.admin-light input[type="date"] { color-scheme: light; }
+
+/* Ctrl+P from admin: print only the content, not sidebar/topbar/toasts.
+   (Hóa đơn/phiếu dùng cửa sổ in riêng với khổ A5/A4 chọn được.) */
+@media print {
+  .admin-shell > aside,
+  .admin-shell header,
+  .admin-shell [aria-live="polite"] { display: none !important; }
+  .admin-shell, .admin-shell main { background: #fff !important; color: #111 !important; }
+  .admin-shell main { padding: 0 !important; }
+}

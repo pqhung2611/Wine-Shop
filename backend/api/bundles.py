@@ -37,8 +37,8 @@ from api import querying
 from api.admin_crud import (
     _default_variant, _get_lookup, check_unique, clean_str,
     parse_bool, parse_components, parse_decimal, parse_int,
-    save_components, slugify_vi, soft_delete, valid_image_url,
-    validate_image_upload,
+    price_changes, product_audit_snapshot, save_components, slugify_vi,
+    soft_delete, valid_image_url, validate_image_upload,
 )
 from api.serializers import AdminProductSerializer
 from api.views import audit, variant_prefetches
@@ -405,8 +405,7 @@ class AdminBundleListCreateView(APIView):
     def post(self, request):
         product = _save_bundle(request, None, request.data)
         audit(request, "CATALOG", "products", product.id, "CREATE",
-              {"code": product.code, "name": product.name,
-               "is_bundle": True})
+              product_audit_snapshot(product))
         product = bundles_queryset().get(pk=product.pk)
         return ApiResponse.success(
             data=serialize_bundle(product, request),
@@ -430,10 +429,15 @@ class AdminBundleDetailView(APIView):
         product = get_object_or_404(
             Product.objects.filter(deleted_at__isnull=True,
                                    is_bundle=True), pk=pk)
+        old_snapshot = product_audit_snapshot(product)
         product = _save_bundle(request, product, request.data)
+        new_snapshot = product_audit_snapshot(product)
+        new_snapshot["changed_fields"] = sorted(
+            request.data.keys()) if hasattr(request.data, "keys") else []
+        new_snapshot["price_changes"] = price_changes(
+            old_snapshot, new_snapshot)
         audit(request, "CATALOG", "products", product.id, "UPDATE",
-              {"code": product.code, "name": product.name,
-               "is_bundle": True})
+              new_snapshot, old_data=old_snapshot)
         return ApiResponse.success(
             data=serialize_bundle(self._bundle(pk), request),
             message="Bundle updated.")

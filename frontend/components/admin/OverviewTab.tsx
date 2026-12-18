@@ -17,6 +17,7 @@ import { formatDate, formatVND, toNumber } from "@/lib/api";
 import { pick, textOf, type Row } from "@/lib/adminOps";
 import { EmptyRow, LoadingRow, Notice, ghostBtnCls, panelCls } from "./adminUi";
 import { tableWrapCls, tdCls, thCls } from "./listUi";
+import OverviewCharts from "./OverviewCharts";
 
 export type AdminTabId =
   | "overview"
@@ -33,7 +34,8 @@ export type AdminTabId =
   | "batches"
   | "lots"
   | "adjustments"
-  | "sales";
+  | "sales"
+  | "audit";
 
 function asRow(value: unknown): Row {
   return value && typeof value === "object" && !Array.isArray(value)
@@ -51,12 +53,16 @@ export default function OverviewTab({
   error,
   onRetry,
   onNavigate,
+  onUnauthorized,
+  refreshNonce = 0,
 }: {
   data: Row | null;
   loading: boolean;
   error: string | null;
   onRetry: () => void;
   onNavigate: (tab: AdminTabId) => void;
+  onUnauthorized?: () => void;
+  refreshNonce?: number;
 }) {
   if (loading && !data) return <LoadingRow label="Đang tải tổng quan…" />;
   if (!data) {
@@ -218,6 +224,11 @@ export default function OverviewTab({
           </button>
         ))}
       </div>
+
+      <OverviewCharts
+        onUnauthorized={onUnauthorized ?? (() => {})}
+        refreshNonce={refreshNonce}
+      />
 
       <div className="mt-6 grid gap-4 xl:grid-cols-2">
         <div className={panelCls}>

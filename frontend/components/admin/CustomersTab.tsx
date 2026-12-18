@@ -5,8 +5,10 @@ import { Users } from "lucide-react";
 import { apiFetch, formatDate, formatVND, parsePaginated, toNumber, unwrapEnvelope } from "@/lib/api";
 import { textOf, type Row } from "@/lib/adminOps";
 import { EmptyRow, LoadingRow, Notice, errorText, ghostBtnCls, inputCls, is401, labelCls, panelCls, primaryBtnCls, smallBtnCls, textareaCls } from "./adminUi";
-import { tableWrapCls, tdCls, thCls } from "./listUi";
+import { tableWrapCls, tdCls, thCls, useSessionState } from "./listUi";
+import { useArrowPagination } from "./adminShortcuts";
 import { OpsModal } from "./opsUi";
+import { toastError, toastSuccess } from "./adminToast";
 
 const rows=(v:unknown):Row[]=>Array.isArray(v)?v as Row[]:[];
 const obj=(v:unknown):Row=>v&&typeof v==="object"&&!Array.isArray(v)?v as Row:{};
@@ -14,8 +16,8 @@ const contacts=(r:Row)=>rows(r.contacts).map(c=>`${textOf(c.platform)}: ${textOf
 const tierBadge=(r:Row)=><span className="inline-flex rounded-full bg-orange-500/15 px-2.5 py-1 text-xs font-semibold text-orange-300">{textOf(r.tier_label??r.tier)}</span>;
 
 export default function CustomersTab({onUnauthorized,refreshNonce}:{onUnauthorized:()=>void;refreshNonce:number}){
- const [list,setList]=useState<Row[]>([]);const [count,setCount]=useState(0);const [page,setPage]=useState(1);
- const [q,setQ]=useState("");const [tier,setTier]=useState("");const [loading,setLoading]=useState(true);
+ const [list,setList]=useState<Row[]>([]);const [count,setCount]=useState(0);const [page,setPage]=useSessionState("customers:page",1);
+ const [q,setQ]=useSessionState("customers:q","");const [tier,setTier]=useSessionState("customers:tier","");const [loading,setLoading]=useState(true);
  const [error,setError]=useState<string|null>(null);const [msg,setMsg]=useState<string|null>(null);
  const [detail,setDetail]=useState<Row|null>(null);const [guestOrders,setGuestOrders]=useState<Row[]>([]);
  const [form,setForm]=useState({note:"",offer_note:"",phone:""});const [redeem,setRedeem]=useState("");
@@ -42,9 +44,10 @@ export default function CustomersTab({onUnauthorized,refreshNonce}:{onUnauthoriz
  };
  const act=async(fn:()=>Promise<unknown>,ok:string)=>{
   setError(null);setMsg(null);
-  try{await fn();setMsg(ok);await load();if(detail&&detail.id)await open(detail);}
-  catch(err){if(is401(err))return onUnauthorized();setError(errorText(err,"Thao tác thất bại."));}
+  try{await fn();setMsg(ok);toastSuccess(ok);await load();if(detail&&detail.id)await open(detail);}
+  catch(err){if(is401(err))return onUnauthorized();const m=errorText(err,"Thao tác thất bại.");setError(m);toastError(m);}
  };
+ useArrowPagination({page,totalPages:Math.max(1,Math.ceil(count/20)),loading,onPage:setPage});
  const id=detail?.id;
  return <section>
   <h2 className="flex items-center gap-2.5 text-2xl font-black tracking-tight text-white uppercase italic"><Users className="size-6 text-orange-500"/>{`Khách hàng`}</h2>
@@ -56,6 +59,7 @@ export default function CustomersTab({onUnauthorized,refreshNonce}:{onUnauthoriz
     <div><label className={labelCls}>Hạng khách</label><select className={inputCls} value={tier} onChange={e=>{setTier(e.target.value);setPage(1);}}>
      <option value="">Tất cả</option><option value="MOI">Mới</option><option value="QUEN">Quen</option><option value="VIP">VIP</option><option value="GUEST">Khách vãng lai</option></select></div>
    </div>
+   {loading&&list.length===0?<div className="mt-5"><LoadingRow label="Đang tải khách hàng…"/></div>:!loading&&list.length===0?<div className="mt-5"><EmptyRow label="Chưa có khách hàng nào khớp bộ lọc." hint="Khách đặt hàng online hoặc được ghi nhận tại quầy sẽ xuất hiện ở đây."/></div>:(
    <div className={`${tableWrapCls} mt-5`}><table className="w-full min-w-[980px] text-sm">
     <thead><tr>
      <th className={`${thCls} text-left`}>Khách hàng</th><th className={`${thCls} text-left`}>Liên hệ</th>
@@ -63,7 +67,7 @@ export default function CustomersTab({onUnauthorized,refreshNonce}:{onUnauthoriz
      <th className={`${thCls} text-right`}>Tổng tiền hàng</th><th className={`${thCls} text-right`}>Sản phẩm</th>
      <th className={`${thCls} text-right`}>Điểm</th><th className={`${thCls} text-left`}>Mua gần nhất</th>
      <th className={`${thCls} text-right`}>Thao tác</th></tr></thead>
-    <tbody>{loading?<LoadingRow label="Đang tải khách hàng…"/>:list.length===0?<EmptyRow label="Chưa có khách hàng."/>:list.map((r,i)=><tr key={String(r.id??i)}>
+    <tbody>{list.map((r,i)=><tr key={String(r.id??i)}>
      <td className={`${tdCls} text-left font-medium text-white`}>{textOf(r.full_name)}{rows(r.possible_duplicates).length>0&&<span className="ml-2 rounded-full bg-red-400/15 px-2 py-0.5 text-xs text-red-300">Có thể trùng</span>}</td>
      <td className={`${tdCls} text-left`}>{textOf(r.phone)}<div className="text-xs text-emerald-100/50">{contacts(r)}</div></td>
      <td className={`${tdCls} text-center`}>{tierBadge(r)}</td>
@@ -73,7 +77,7 @@ export default function CustomersTab({onUnauthorized,refreshNonce}:{onUnauthoriz
      <td className={`${tdCls} text-right tabular-nums`}>{toNumber(r.loyalty_points)}</td>
      <td className={`${tdCls} text-left tabular-nums`}>{r.last_order_at?formatDate(r.last_order_at):"-"}</td>
      <td className={`${tdCls} text-right`}><button className={smallBtnCls} onClick={()=>void open(r)}>Chi tiết</button></td></tr>)}
-    </tbody></table></div>
+    </tbody></table></div>)}
    <div className="mt-4 flex items-center justify-between text-sm"><span className="tabular-nums">{count} khách</span>
     <div className="flex gap-2"><button className={ghostBtnCls} disabled={page<=1} onClick={()=>setPage(page-1)}>Trước</button>
     <span className="self-center tabular-nums">Trang {page}</span>
@@ -101,7 +105,7 @@ export default function CustomersTab({onUnauthorized,refreshNonce}:{onUnauthoriz
      <div><label className={labelCls}>Ưu đãi riêng</label><textarea className={textareaCls} value={form.offer_note} onChange={e=>setForm({...form,offer_note:e.target.value})}/></div>
     </div>
     <div className="mt-4 flex flex-wrap justify-end gap-2">
-     <button className={primaryBtnCls} onClick={()=>void act(()=>apiFetch(`/admin/customers/${id}/`,{method:"PATCH",body:JSON.stringify(form)}),"Đã lưu hồ sơ khách.")}>Lưu hồ sơ</button>
+     <button data-enter-save className={primaryBtnCls} onClick={()=>void act(()=>apiFetch(`/admin/customers/${id}/`,{method:"PATCH",body:JSON.stringify(form)}),"Đã lưu hồ sơ khách.")}>Lưu hồ sơ</button>
     </div>
     <h4 className="mt-6 font-semibold text-white">Điểm & gộp hồ sơ</h4><div className="mt-3 grid gap-4 lg:grid-cols-3">
      <div><label className={labelCls}>Đổi điểm</label><div className="flex gap-2"><input className={inputCls} inputMode="numeric" value={redeem} onChange={e=>setRedeem(e.target.value)} placeholder="Số điểm"/>

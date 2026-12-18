@@ -174,7 +174,7 @@ export function OpsModal({
         role="dialog"
         aria-modal="true"
         aria-label={title}
-        className={`relative max-h-[92vh] w-full ${maxWidth} overflow-y-auto rounded-t-3xl border border-emerald-400/20 bg-[#0b1f13] p-5 shadow-2xl shadow-black/60 sm:rounded-3xl sm:p-6`}
+        className={`relative max-h-[92dvh] w-full max-w-full ${maxWidth} overflow-y-auto overscroll-contain rounded-t-3xl border border-emerald-400/20 bg-[#0b1f13] p-4 shadow-2xl shadow-black/60 sm:rounded-3xl sm:p-6`}
       >
         <div className="flex items-start gap-3">
           <div className="min-w-0 flex-1">
@@ -194,7 +194,11 @@ export function OpsModal({
           </button>
         </div>
         <div className="mt-5">{children}</div>
-        {footer && <div className="mt-6 flex flex-wrap justify-end gap-3">{footer}</div>}
+        {footer && (
+          <div className="mt-6 flex flex-col-reverse gap-3 sm:flex-row sm:flex-wrap sm:justify-end [&>*]:w-full sm:[&>*]:w-auto">
+            {footer}
+          </div>
+        )}
       </div>
     </div>
   );

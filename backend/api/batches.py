@@ -23,6 +23,7 @@ from rest_framework import serializers, status
 from rest_framework.views import APIView
 
 from api import services
+from api.audit import write_audit as audit
 from apps.catalog.models import ProductVariant
 from apps.orders.models import Order
 from apps.purchase.models import Purchase
@@ -258,6 +259,8 @@ class AdminBatchListView(APIView):
         batch = SalesBatch.objects.create(
             code=code, note=request.data.get("note") or None,
             created_by=request.user, updated_by=request.user)
+        audit(request, "BATCH", "sales_batches", batch.id, "OPENED",
+              {"code": batch.code, "status": batch.status})
         return ApiResponse.success(data=batch_row(batch),
                                    status_code=status.HTTP_201_CREATED)
 
@@ -315,6 +318,14 @@ class AdminBatchCloseView(APIView):
                                            if batch.code.isdigit() else 0]) + 1)
             SalesBatch.objects.get_or_create(
                 code=next_code, defaults={"status": "OPEN"})
+            audit(request, "BATCH", "sales_batches", batch.id, "CLOSED",
+                  {"code": batch.code, "status": "CLOSED",
+                   "next_batch_code": next_code,
+                   "planned_restock_amount": (
+                       str(planned) if planned is not None else None),
+                   "restock_lot_code": lot.code if lot else None,
+                   "settlement_totals": snapshot.get("totals")},
+                  old_data={"code": batch.code, "status": "OPEN"})
         return ApiResponse.success(data={
             "batch": batch_row(batch),
             "next_batch_code": next_code,
@@ -427,6 +438,15 @@ class AdminRestockContributionPayView(APIView):
         if paid >= lot.planned_amount and lot.status == "COLLECTING":
             lot.status = "FUNDED"
             lot.save(update_fields=["status", "updated_at"])
+        audit(request, "RESTOCK", "restock_contributions", c.id,
+              "PAYMENT",
+              {"lot_id": lot.id, "lot_code": lot.code,
+               "staff_id": c.staff_id,
+               "amount_due": str(c.amount_due),
+               "amount_paid": str(c.amount_paid),
+               "lot_status": lot.status,
+               "paid_total": str(services.money(paid)),
+               "planned_amount": str(lot.planned_amount)})
         return ApiResponse.success(data=lot_row(lot))
 
 
@@ -448,6 +468,11 @@ class AdminRestockLotAdvanceView(APIView):
             c.advance_due = per
             c.updated_by = request.user
             c.save(update_fields=["advance_due", "updated_at"])
+        audit(request, "RESTOCK", "restock_lots", lot.id, "ADVANCE",
+              {"lot_code": lot.code,
+               "shortfall": str(services.money(shortfall)),
+               "advance_per_person": str(per),
+               "contributions_count": len(rows)})
         return ApiResponse.success(
             data=lot_row(lot),
             message=f"Phần ứng thêm {shortfall} chia đều {len(rows)} người.")
@@ -548,6 +573,17 @@ class AdminAdjustmentSlipListCreateView(APIView):
                     warehouse=warehouse, variant=variant, delta=quantity,
                     movement_code="IN" if quantity > 0 else "OUT",
                     transaction_obj=txn, user=request.user, note=reason)
+            audit(request, "INVENTORY", "adjustment_slips", slip.id,
+                  "CREATED",
+                  {"code": slip.code, "batch_code": slip.batch_code,
+                   "adjustment_type": adj_type,
+                   "staff_id": slip.staff_id,
+                   "warehouse_id": slip.warehouse_id,
+                   "product_variant_id": slip.product_variant_id,
+                   "sku": variant.sku if variant else None,
+                   "amount": str(amount), "quantity": str(quantity),
+                   "reason": reason,
+                   "reference_batch_code": slip.reference_batch_code})
         return ApiResponse.success(
             data=slip_row(slip), status_code=status.HTTP_201_CREATED,
             message=f"Đã ghi phiếu điều chỉnh {slip.code} vào đợt "

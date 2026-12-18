@@ -2,7 +2,8 @@ from django.urls import path
 from drf_spectacular.views import SpectacularAPIView, SpectacularSwaggerView
 from rest_framework.permissions import IsAdminUser
 
-from api import admin_crud, batches, bundles, customers, operations, views
+from api import (admin_crud, batches, bundles, customers, insights,
+                 operations, views)
 
 urlpatterns = [
     path("health/", views.HealthView.as_view(), name="health"),
@@ -57,6 +58,31 @@ urlpatterns = [
          name="admin-overview"),
     path("admin/dashboard/", views.AdminOverviewView.as_view(),
          name="admin-dashboard"),
+    path("admin/overview/charts/",
+         insights.AdminOverviewChartsView.as_view(),
+         name="admin-overview-charts"),
+    # Notifications (derived: new online orders / low stock / restock
+    # fund shortfall) + audit trail
+    path("admin/notifications/",
+         insights.AdminNotificationListView.as_view(),
+         name="admin-notifications"),
+    path("admin/notifications/unread-count/",
+         insights.AdminNotificationUnreadCountView.as_view(),
+         name="admin-notifications-unread-count"),
+    path("admin/notifications/mark-read/",
+         insights.AdminNotificationMarkReadView.as_view(),
+         name="admin-notifications-mark-read"),
+    path("admin/notifications/mark-all-read/",
+         insights.AdminNotificationMarkAllReadView.as_view(),
+         name="admin-notifications-mark-all-read"),
+    path("admin/notifications/<str:notification_id>/read/",
+         insights.AdminNotificationReadOneView.as_view(),
+         name="admin-notification-read-one"),
+    path("admin/audit-logs/", insights.AdminAuditLogListView.as_view(),
+         name="admin-audit-logs"),
+    path("admin/audit-logs/filters/",
+         insights.AdminAuditLogFiltersView.as_view(),
+         name="admin-audit-log-filters"),
     path("admin/orders/", views.AdminOrderListView.as_view(),
          name="admin-order-list"),
     path("admin/orders/batches/",

@@ -45,6 +45,8 @@ import {
   textareaCls,
 } from "./adminUi";
 import { OpsModal } from "./opsUi";
+import { deleteWithUndo, toastError, toastSuccess } from "./adminToast";
+import { useSessionState } from "./listUi";
 
 type RecipeForm = {
   id?: number;
@@ -114,10 +116,9 @@ export default function RecipesTab({ onUnauthorized }: { onUnauthorized: () => v
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [msg, setMsg] = useState<string | null>(null);
-  const [search, setSearch] = useState("");
+  const [search, setSearch] = useSessionState("recipes:search", "");
   const [form, setForm] = useState<RecipeForm | null>(null);
   const [saving, setSaving] = useState(false);
-  const [deletingId, setDeletingId] = useState<number | null>(null);
 
   // Pure fetch (no setState) + apply-in-callback, so the mount effect does
   // not set state synchronously (same pattern as app/admin/page.tsx).
@@ -218,42 +219,51 @@ export default function RecipesTab({ onUnauthorized }: { onUnauthorized: () => v
           body: JSON.stringify(payload),
         });
         setMsg(`Đã cập nhật công thức “${name}”.`);
+        toastSuccess(`Đã cập nhật công thức “${name}”.`);
       } else {
         await apiFetch("/admin/recipes/", {
           method: "POST",
           body: JSON.stringify(payload),
         });
         setMsg(`Đã tạo công thức “${name}”.`);
+        toastSuccess(`Đã tạo công thức “${name}”.`);
       }
       setForm(null);
       await load();
     } catch (err) {
       if (is401(err)) return onUnauthorized();
       setError(errorText(err, "Lưu công thức thất bại."));
+      toastError(errorText(err, "Lưu công thức thất bại."));
     } finally {
       setSaving(false);
     }
   };
 
-  const remove = async (row: Row) => {
+  const remove = (row: Row) => {
     const id = idOf(row.id);
     if (id === null) return;
-    if (!window.confirm(`Xóa công thức “${rowName(row)}”? Công thức sẽ biến mất khỏi trang bán hàng.`)) {
-      return;
-    }
-    setDeletingId(id);
     setError(null);
-    try {
-      await apiFetch(`/admin/recipes/${id}/`, { method: "DELETE" });
-      if (form?.id === id) setForm(null);
-      setMsg(`Đã xóa công thức “${rowName(row)}”.`);
-      await load();
-    } catch (err) {
-      if (is401(err)) return onUnauthorized();
-      setError(errorText(err, "Xóa công thức thất bại."));
-    } finally {
-      setDeletingId(null);
-    }
+    setMsg(null);
+    const index = recipes.findIndex((r) => idOf(r.id) === id);
+    const restoreRow = () =>
+      setRecipes((prev) => {
+        if (prev.some((r) => idOf(r.id) === id)) return prev;
+        const next = [...prev];
+        next.splice(Math.min(Math.max(index, 0), next.length), 0, row);
+        return next;
+      });
+    setRecipes((prev) => prev.filter((r) => idOf(r.id) !== id));
+    if (form?.id === id) setForm(null);
+    deleteWithUndo({
+      message: `Đã xóa công thức “${rowName(row)}”. Công thức sẽ biến mất khỏi trang bán hàng.`,
+      perform: () => apiFetch(`/admin/recipes/${id}/`, { method: "DELETE" }),
+      onUndone: restoreRow,
+      onDone: () => load(),
+      onError: (err) => {
+        restoreRow();
+        if (is401(err)) onUnauthorized();
+      },
+    });
   };
 
   return (
@@ -448,7 +458,6 @@ export default function RecipesTab({ onUnauthorized }: { onUnauthorized: () => v
         ) : (
           <ul className="grid gap-4 md:grid-cols-2">
             {visible.map((row) => {
-              const id = idOf(row.id);
               const imageUrl = resolveMediaUrl(str(row.image_url ?? row.image ?? ""));
               return (
                 <li
@@ -515,15 +524,10 @@ export default function RecipesTab({ onUnauthorized }: { onUnauthorized: () => v
                     </button>
                     <button
                       type="button"
-                      disabled={id !== null && deletingId === id}
                       onClick={() => void remove(row)}
                       className={`${smallBtnCls} hover:text-red-300`}
                     >
-                      {id !== null && deletingId === id ? (
-                        <LoaderCircle className="size-4 animate-spin" aria-hidden />
-                      ) : (
-                        <Trash2 className="size-4" aria-hidden />
-                      )}
+                      <Trash2 className="size-4" aria-hidden />
                       Xóa
                     </button>
                   </div>

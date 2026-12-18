@@ -16,7 +16,7 @@
  */
 
 import { useCallback, useEffect, useState } from "react";
-import { LoaderCircle, Plus, Trash2 } from "lucide-react";
+import { LoaderCircle, Plus, Printer, Trash2 } from "lucide-react";
 import {
   apiFetch,
   asList,
@@ -59,6 +59,8 @@ import {
   thCls,
   useServerList,
 } from "./listUi";
+import { PrintPaperSelect, openPrintSlip, usePrintPaper } from "./printSlip";
+import { toastError } from "./adminToast";
 import {
   InfoGrid,
   OpsModal,
@@ -585,6 +587,7 @@ export function PurchasesSection({
   onPurchased: () => void;
 }) {
   const list = useServerList("/admin/purchases/", { onUnauthorized, refreshNonce });
+  const [printPaper, setPrintPaper] = usePrintPaper();
   const [suppliers, setSuppliers] = useState<Supplier[]>([]);
   const [batches, setBatches] = useState<{ code: string; count: number }[]>([]);
   const [currentBatch, setCurrentBatch] = useState("");
@@ -778,6 +781,46 @@ export function PurchasesSection({
   };
 
   const detailAmounts = detail ? purchaseAmounts(detail) : null;
+
+  const printPurchase = () => {
+    if (!detail || !detailAmounts) return;
+    const ok = openPrintSlip(
+      {
+        title: `PHIẾU NHẬP HÀNG ${textOf(detail.purchase_no ?? `#${textOf(detail.id)}`)}`,
+        metaLines: [
+          `Ngày nhập: ${formatDate(pick(detail, ["purchase_date", "created_at"]))}${batchCodeOf(detail) !== "—" ? ` · Đợt ${batchCodeOf(detail)}` : ""}`,
+          `Nhà cung cấp: ${supplierNameOf(detail)}`,
+          `Kho nhập: ${warehouseNameOf(detail)} · Người nhập: ${importerNameOf(detail) || "—"}`,
+          ...(textOf(pick(detail, ["note", "internal_note"])) !== "—"
+            ? [`Ghi chú: ${textOf(pick(detail, ["note", "internal_note"]))}`]
+            : []),
+        ],
+        columns: [
+          { label: "#", align: "center" },
+          { label: "Sản phẩm" },
+          { label: "SL", align: "right" },
+          { label: "Giá vốn", align: "right" },
+          { label: "Thành tiền", align: "right" },
+        ],
+        rows: itemsOf(detail).map((item, idx) => [
+          String(idx + 1),
+          itemLabel(item),
+          toNumber(item.quantity ?? 0).toLocaleString("vi-VN"),
+          formatVND(itemUnitCost(item)),
+          formatVND(toNumber(item.quantity ?? 0) * itemUnitCost(item)),
+        ]),
+        totals: [
+          { label: "Tổng số lượng", value: totalQty(detail).toLocaleString("vi-VN") },
+          { label: "Tiền hàng", value: formatVND(detailAmounts.subtotal) },
+          { label: "Chiết khấu", value: `− ${formatVND(detailAmounts.discount)}` },
+          { label: "Tổng phiếu", value: formatVND(detailAmounts.total), strong: true },
+        ],
+        signatures: ["Người giao hàng", "Người nhận hàng"],
+      },
+      printPaper,
+    );
+    if (!ok) toastError("Trình duyệt chặn cửa sổ in phiếu nhập.");
+  };
   const detailTransitions = detail
     ? allowedTransitions(detail).filter((t) => t !== "CANCELLED")
     : [];
@@ -983,6 +1026,7 @@ export function PurchasesSection({
               <button
                 type="button"
                 disabled={saving}
+                data-enter-save
                 onClick={() => void createPurchase()}
                 className={primaryBtnCls}
               >
@@ -1037,6 +1081,7 @@ export function PurchasesSection({
                 <button
                   type="button"
                   disabled={saving}
+                  data-enter-save
                   onClick={() => void saveEdit()}
                   className={primaryBtnCls}
                 >
@@ -1059,6 +1104,10 @@ export function PurchasesSection({
                     Hủy phiếu
                   </button>
                 )}
+                <PrintPaperSelect paper={printPaper} onChange={setPrintPaper} />
+                <button type="button" onClick={printPurchase} className={ghostBtnCls}>
+                  <Printer className="size-4" aria-hidden /> In phiếu
+                </button>
                 <button type="button" onClick={() => setDetail(null)} className={ghostBtnCls}>
                   Đóng
                 </button>
@@ -1228,6 +1277,7 @@ export function TransfersSection({
   onTransferred: () => void;
 }) {
   const list = useServerList("/admin/transfers/", { onUnauthorized, refreshNonce });
+  const [printPaper, setPrintPaper] = usePrintPaper();
   const [creating, setCreating] = useState(false);
   const [detail, setDetail] = useState<Row | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
@@ -1355,6 +1405,43 @@ export function TransfersSection({
   };
 
   const detailParties = detail ? transferPartyNames(detail) : null;
+
+  const printTransfer = () => {
+    if (!detail || !detailParties) return;
+    const ok = openPrintSlip(
+      {
+        title: `PHIẾU CHIA HÀNG ${textOf(detail.transfer_no ?? `#${textOf(detail.id)}`)}`,
+        metaLines: [
+          `Ngày chia: ${formatDate(pick(detail, ["transfer_date", "created_at"]))}`,
+          `Người chia (kho nguồn): ${detailParties.from}`,
+          `Người nhận (kho đích): ${detailParties.to}`,
+          ...(textOf(pick(detail, ["note", "internal_note"])) !== "—"
+            ? [`Ghi chú: ${textOf(pick(detail, ["note", "internal_note"]))}`]
+            : []),
+        ],
+        columns: [
+          { label: "#", align: "center" },
+          { label: "Sản phẩm" },
+          { label: "Số lượng", align: "right" },
+        ],
+        rows: itemsOf(detail).map((item, idx) => [
+          String(idx + 1),
+          itemLabel(item),
+          toNumber(item.quantity ?? 0).toLocaleString("vi-VN"),
+        ]),
+        totals: [
+          {
+            label: "Tổng số lượng",
+            value: totalQty(detail).toLocaleString("vi-VN"),
+            strong: true,
+          },
+        ],
+        signatures: ["Người chia hàng", "Người nhận hàng"],
+      },
+      printPaper,
+    );
+    if (!ok) toastError("Trình duyệt chặn cửa sổ in phiếu chia hàng.");
+  };
   const detailTransitions = detail
     ? allowedTransitions(detail).filter((t) => t !== "CANCELLED")
     : [];
@@ -1520,6 +1607,10 @@ export function TransfersSection({
                     Hủy phiếu
                   </button>
                 )}
+                <PrintPaperSelect paper={printPaper} onChange={setPrintPaper} />
+                <button type="button" onClick={printTransfer} className={ghostBtnCls}>
+                  <Printer className="size-4" aria-hidden /> In phiếu
+                </button>
                 <button type="button" onClick={() => setDetail(null)} className={ghostBtnCls}>
                   Đóng
                 </button>

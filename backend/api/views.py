@@ -24,6 +24,7 @@ from drf_spectacular.utils import extend_schema
 from rest_framework.views import APIView
 
 from api import batches, customer_services, querying, services
+from api.audit import write_audit as audit
 from api.serializers import (
     AdjustmentCreateSerializer,
     TransferSerializer,
@@ -59,7 +60,6 @@ from apps.orders.models import Order, OrderItem, OrderSource, OrderStatus
 from apps.purchase.models import Purchase, PurchaseItem, PurchaseStatus, Supplier
 from apps.staff.models import Staff
 from apps.users.models import LoginHistory
-from apps.audit.models import AuditLog
 from apps.system.models import MoneyBagTransaction, RestockLot
 from apps.transfer.models import Transfer, TransferItem, TransferReason, TransferStatus
 from apps.warehouse.models import Warehouse, WarehouseInventory
@@ -151,16 +151,6 @@ def points_for_subtotal(subtotal):
     # Kept for compatibility; points are credited on COMPLETED based
     # on product_total via customer_services.
     return customer_services.points_for_product_total(subtotal)
-
-
-def audit(request, module, entity, entity_id, action, new_data=None):
-    if getattr(request.user, "pk", None):
-        AuditLog.objects.create(
-            module_code=module, entity_name=entity, entity_id=entity_id,
-            action=action, changed_by=request.user,
-            ip_address=services.client_ip(request),
-            user_agent=(request.META.get("HTTP_USER_AGENT") or "")[:500] or None,
-            new_data=new_data, changed_at=timezone.now())
 
 
 # Canonical order sources; offline aliases collapse to STORE.
@@ -1150,10 +1140,21 @@ class AdminOrderDetailView(APIView):
                           {"order_no": order.order_no,
                            "points_awarded": awarded,
                            "previous_points_awarded": old_awarded})
-                audit(request, "ORDER", "orders", order.id, "UPDATED",
+                status_changed = bool(target) and target != current
+                audit(request, "ORDER", "orders", order.id,
+                      "STATUS_CHANGED" if status_changed else "UPDATED",
                       {"order_no": order.order_no,
                        "from_status": current_code,
-                       "to_status": target or current_code})
+                       "to_status": target or current_code,
+                       "status_changed": status_changed,
+                       "changed_fields": sorted(data.keys()),
+                       "batch_code": order.batch_code,
+                       "customer_id": order.customer_id,
+                       "product_total": str(order.product_total),
+                       "shipping_fee": str(order.shipping_fee),
+                       "order_total": str(order.order_total)},
+                      old_data={"status_code": current_code,
+                                "product_total": str(old_product_total)})
         except customer_services.CustomerIdentityError as exc:
             return ApiResponse.error(
                 message=exc.message, errors=exc.errors,
@@ -1975,6 +1976,7 @@ class AdminAdjustmentListCreateView(APIView):
                 type_code="ADJUSTMENT", type_name="Điều chỉnh tồn kho",
                 reference_type="STOCK_ADJUSTMENT", reference_id=adjustment.id,
                 user=request.user, note=data.get("note") or None)
+            audit_items = []
             for item in data["items"]:
                 variant = variants[item["resolved_variant_id"]]
                 actual = Decimal(item["actual_quantity"])
@@ -1982,6 +1984,11 @@ class AdminAdjustmentListCreateView(APIView):
                     warehouse=warehouse, product_variant=variant).first()
                 system_qty = row.quantity if row else Decimal("0")
                 delta = actual - system_qty
+                audit_items.append({
+                    "product_variant_id": variant.id, "sku": variant.sku,
+                    "system_quantity": str(system_qty),
+                    "actual_quantity": str(actual),
+                    "adjustment_quantity": str(delta)})
                 StockAdjustmentItem.objects.create(
                     stock_adjustment=adjustment, product_variant=variant,
                     sku_snapshot=variant.sku,
@@ -2001,6 +2008,14 @@ class AdminAdjustmentListCreateView(APIView):
                         quantity=actual)
             adjustment.inventory_transaction = txn
             adjustment.save(update_fields=["inventory_transaction", "updated_at"])
+            audit(request, "INVENTORY", "stock_adjustments",
+                  adjustment.id, "CREATED",
+                  {"adjustment_no": adjustment.adjustment_no,
+                   "warehouse_id": warehouse.id,
+                   "warehouse_code": warehouse.warehouse_code,
+                   "reason_code": reason.code,
+                   "note": data.get("note") or None,
+                   "items": audit_items})
 
         adjustment = StockAdjustment.objects.select_related("adjustment_reason") \
             .prefetch_related("items").get(pk=adjustment.pk)

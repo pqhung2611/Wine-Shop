@@ -57,6 +57,8 @@ import {
   textareaCls,
 } from "./adminUi";
 import { OpsModal } from "./opsUi";
+import { deleteWithUndo, toastError, toastSuccess } from "./adminToast";
+import { useSessionState } from "./listUi";
 
 type VariantForm = {
   key: string;
@@ -199,7 +201,7 @@ export default function CatalogTab({ onUnauthorized }: { onUnauthorized: () => v
   const [products, setProducts] = useState<Row[]>([]);
   const [categories, setCategories] = useState<Row[]>([]);
   const [brands, setBrands] = useState<Row[]>([]);
-  const [query, setQuery] = useState("");
+  const [query, setQuery] = useSessionState("catalog:query", "");
   const [categoryFilter, setCategoryFilter] = useState("");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -211,7 +213,6 @@ export default function CatalogTab({ onUnauthorized }: { onUnauthorized: () => v
   const [pendingFiles, setPendingFiles] = useState<PendingFile[]>([]);
   const [newImageUrl, setNewImageUrl] = useState("");
   const [openingId, setOpeningId] = useState<number | null>(null);
-  const [deletingId, setDeletingId] = useState<number | null>(null);
   const [togglingId, setTogglingId] = useState<number | null>(null);
   const [deletingImageKey, setDeletingImageKey] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -420,9 +421,11 @@ export default function CatalogTab({ onUnauthorized }: { onUnauthorized: () => v
       setDeletingImageKey(image.key);
       try {
         await apiFetch(`/admin/product-images/${image.id}/`, { method: "DELETE" });
+        toastSuccess("Đã xóa ảnh khỏi sản phẩm.");
       } catch (err) {
         if (is401(err)) return onUnauthorized();
         setError(errorText(err, "Xóa ảnh thất bại."));
+        toastError(errorText(err, "Xóa ảnh thất bại."));
         return;
       } finally {
         setDeletingImageKey(null);
@@ -565,40 +568,46 @@ export default function CatalogTab({ onUnauthorized }: { onUnauthorized: () => v
       }
 
       setMsg(form.id ? `Đã cập nhật sản phẩm “${name}”.` : `Đã tạo sản phẩm “${name}”.`);
+      toastSuccess(form.id ? `Đã cập nhật sản phẩm “${name}”.` : `Đã tạo sản phẩm “${name}”.`);
       setForm(null);
       setNewImageUrl("");
       await loadProducts();
     } catch (err) {
       if (is401(err)) return onUnauthorized();
       setError(errorText(err, "Lưu sản phẩm thất bại."));
+      toastError(errorText(err, "Lưu sản phẩm thất bại."));
     } finally {
       setSaving(false);
     }
   };
 
-  const removeProduct = async (row: Row) => {
+  const removeProduct = (row: Row) => {
     const id = idOf(row.id);
     if (id === null) return;
-    if (
-      !window.confirm(
-        `Xóa mềm sản phẩm “${rowName(row)}”? Sản phẩm sẽ ẩn khỏi trang bán hàng; dữ liệu tồn kho và đơn hàng cũ vẫn được giữ.`,
-      )
-    ) {
-      return;
-    }
-    setDeletingId(id);
     setError(null);
-    try {
-      await apiFetch(`/admin/products/${id}/`, { method: "DELETE" });
-      if (form?.id === id) closeForm();
-      setMsg(`Đã xóa mềm sản phẩm “${rowName(row)}”.`);
-      await loadProducts();
-    } catch (err) {
-      if (is401(err)) return onUnauthorized();
-      setError(errorText(err, "Xóa sản phẩm thất bại."));
-    } finally {
-      setDeletingId(null);
-    }
+    setMsg(null);
+    // Ẩn ngay + toast Hoàn tác 6 giây; DELETE thật chỉ gửi khi hết giờ
+    // (backend xóa mềm nhưng chưa có API restore).
+    const index = products.findIndex((p) => idOf(p.id) === id);
+    const restoreRow = () =>
+      setProducts((prev) => {
+        if (prev.some((p) => idOf(p.id) === id)) return prev;
+        const next = [...prev];
+        next.splice(Math.min(Math.max(index, 0), next.length), 0, row);
+        return next;
+      });
+    setProducts((prev) => prev.filter((p) => idOf(p.id) !== id));
+    if (form?.id === id) closeForm();
+    deleteWithUndo({
+      message: `Đã xóa mềm sản phẩm “${rowName(row)}”. Sản phẩm sẽ ẩn khỏi trang bán hàng; tồn kho và đơn cũ vẫn được giữ.`,
+      perform: () => apiFetch(`/admin/products/${id}/`, { method: "DELETE" }),
+      onUndone: restoreRow,
+      onDone: () => loadProducts(),
+      onError: (err) => {
+        restoreRow();
+        if (is401(err)) onUnauthorized();
+      },
+    });
   };
 
   const toggleActive = async (row: Row) => {
@@ -616,9 +625,11 @@ export default function CatalogTab({ onUnauthorized }: { onUnauthorized: () => v
         prev.map((r) => (idOf(r.id) === id ? { ...r, is_active: next } : r)),
       );
       setMsg(`“${rowName(row)}” đã ${next ? "hiển thị" : "ẩn"} trên trang bán hàng.`);
+      toastSuccess(`“${rowName(row)}” đã ${next ? "hiển thị" : "ẩn"} trên trang bán hàng.`);
     } catch (err) {
       if (is401(err)) return onUnauthorized();
       setError(errorText(err, "Không đổi được trạng thái hiển thị."));
+      toastError(errorText(err, "Không đổi được trạng thái hiển thị."));
     } finally {
       setTogglingId(null);
     }
@@ -1198,15 +1209,10 @@ export default function CatalogTab({ onUnauthorized }: { onUnauthorized: () => v
                     </button>
                     <button
                       type="button"
-                      disabled={id !== null && deletingId === id}
                       onClick={() => void removeProduct(row)}
                       className={`${smallBtnCls} hover:text-red-300`}
                     >
-                      {id !== null && deletingId === id ? (
-                        <LoaderCircle className="size-4 animate-spin" aria-hidden />
-                      ) : (
-                        <Trash2 className="size-4" aria-hidden />
-                      )}
+                      <Trash2 className="size-4" aria-hidden />
                       Xóa
                     </button>
                   </div>

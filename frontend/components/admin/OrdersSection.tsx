@@ -50,6 +50,8 @@ import {
   textareaCls,
 } from "./adminUi";
 import { FilterBar, Pager, tableWrapCls, tdCls, thCls, useServerList } from "./listUi";
+import { PrintPaperSelect, openPrintSlip, usePrintPaper } from "./printSlip";
+import { toastError } from "./adminToast";
 import VariantPicker from "./VariantPicker";
 import { fetchCurrentBatch } from "@/lib/batch";
 
@@ -671,6 +673,7 @@ export default function OrdersSection({
   const [detailDraft, setDetailDraft] = useState<OrderDraft | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
   const [transitioning, setTransitioning] = useState<string | null>(null);
+  const [printPaper, setPrintPaper] = usePrintPaper();
 
   const fetchBatches = useCallback(async () => {
     const data = await apiFetch<unknown>("/admin/orders/batches/?page_size=100");
@@ -916,63 +919,66 @@ export default function OrdersSection({
 
   const printInvoice = async () => {
     if (!detail) return;
+    // Mở cửa sổ ngay trong cử chỉ bấm để không bị chặn popup, tải dữ
+    // liệu hóa đơn xong mới ghi nội dung phiếu (khổ A5/A4 chọn được).
     const win = window.open("", "_blank", "width=820,height=1000");
-    if (!win) return setError("Trình duyệt chặn cửa sổ in hóa đơn.");
+    if (!win) {
+      setError("Trình duyệt chặn cửa sổ in hóa đơn.");
+      toastError("Trình duyệt chặn cửa sổ in hóa đơn.");
+      return;
+    }
     win.document.write("<p>Đang tải hóa đơn…</p>");
     try {
       const inv = unwrapEnvelope<Row>(
         await apiFetch<unknown>(`/admin/orders/${detail.id}/invoice/`),
       );
-      const esc = (v: unknown) =>
-        textOf(v).replace(/&/g, "&amp;").replace(/</g, "&lt;");
       const shop = (inv.shop ?? {}) as Row;
       const customer = (inv.customer ?? {}) as Row;
       const items = Array.isArray(inv.items) ? (inv.items as Row[]) : [];
-      const rows = items
-        .map(
-          (i, idx) =>
-            `<tr><td>${idx + 1}</td><td>${esc(i.product_name)}</td>` +
-            `<td class="r">${esc(i.quantity)}</td>` +
-            `<td class="r">${formatVND(i.unit_price ?? 0)}</td>` +
-            `<td class="r">${formatVND(i.subtotal ?? 0)}</td></tr>`,
-        )
-        .join("");
-      win.document.open();
-      win.document.write(`<!doctype html><html lang="vi"><head>
-        <meta charset="utf-8"><title>Hóa đơn ${esc(inv.order_no)}</title>
-        <style>body{font-family:Arial,sans-serif;color:#111;margin:32px}
-        h1{margin:0;font-size:26px}.muted{color:#555}table{width:100%;
-        border-collapse:collapse;margin-top:18px}th,td{border:1px solid #ccc;
-        padding:8px;text-align:left}.r{text-align:right}
-        .totals{margin-left:auto;width:320px}.totals td{border:none}
-        .grand{font-size:18px;font-weight:800}@media print{button{display:none}}
-        </style></head><body>
-        <h1>${esc(shop.name)}</h1>
-        <p class="muted">${esc(shop.slogan)}<br>
-        ${(Array.isArray(shop.stores) ? shop.stores : []).map(esc).join("<br>")}<br>
-        ĐT: ${(Array.isArray(shop.phones) ? shop.phones : []).map(esc).join(" · ")}</p>
-        <h2>HÓA ĐƠN BÁN HÀNG ${esc(inv.order_no)}</h2>
-        <p>Ngày: ${esc(formatDate(inv.order_date))}${inv.batch_code ? ` · Đợt ${esc(inv.batch_code)}` : ""}<br>
-        Khách hàng: <b>${esc(customer.name)}</b> · ${esc(customer.phone)}<br>
-        Địa chỉ: ${esc(customer.address)}</p>
-        <table><thead><tr><th>#</th><th>Sản phẩm</th><th class="r">SL</th>
-        <th class="r">Đơn giá</th><th class="r">Thành tiền</th></tr></thead>
-        <tbody>${rows}</tbody></table>
-        <table class="totals">
-        <tr><td>Tổng tiền hàng</td><td class="r">${formatVND(inv.product_total ?? 0)}</td></tr>
-        <tr><td>Phí ship</td><td class="r">${formatVND(inv.shipping_fee ?? 0)}</td></tr>
-        <tr class="grand"><td>Tổng đơn</td><td class="r">${formatVND(inv.order_total ?? 0)}</td></tr>
-        </table>
-        <p class="muted">Cảm ơn quý khách. Sản phẩm dành cho người từ 18 tuổi.
-        Đã uống rượu bia — không lái xe.</p>
-        <button onclick="window.print()">In / Lưu PDF</button>
-        <script>window.onload=()=>setTimeout(()=>window.print(),300)</script>
-        </body></html>`);
-      win.document.close();
+      openPrintSlip(
+        {
+          title: `HÓA ĐƠN BÁN HÀNG ${textOf(inv.order_no)}`,
+          shopName: textOf(shop.name),
+          shopLines: [
+            textOf(shop.slogan),
+            ...(Array.isArray(shop.stores) ? shop.stores.map((v) => textOf(v)) : []),
+            `ĐT: ${(Array.isArray(shop.phones) ? shop.phones : []).map((v) => textOf(v)).join(" · ")}`,
+          ].filter((line) => line && line !== "—"),
+          metaLines: [
+            `Ngày: ${formatDate(inv.order_date)}${inv.batch_code ? ` · Đợt ${textOf(inv.batch_code)}` : ""}`,
+            `Khách hàng: ${textOf(customer.name)} · ${textOf(customer.phone)}`,
+            `Địa chỉ: ${textOf(customer.address)}`,
+          ],
+          columns: [
+            { label: "#", align: "center" },
+            { label: "Sản phẩm" },
+            { label: "SL", align: "right" },
+            { label: "Đơn giá", align: "right" },
+            { label: "Thành tiền", align: "right" },
+          ],
+          rows: items.map((i, idx) => [
+            String(idx + 1),
+            textOf(i.product_name),
+            toNumber(i.quantity ?? 0).toLocaleString("vi-VN"),
+            formatVND(i.unit_price ?? 0),
+            formatVND(i.subtotal ?? 0),
+          ]),
+          totals: [
+            { label: "Tổng tiền hàng", value: formatVND(inv.product_total ?? 0) },
+            { label: "Phí ship", value: formatVND(inv.shipping_fee ?? 0) },
+            { label: "Tổng đơn", value: formatVND(inv.order_total ?? 0), strong: true },
+          ],
+          note: "Cảm ơn quý khách. Sản phẩm dành cho người từ 18 tuổi. Đã uống rượu bia — không lái xe.",
+          signatures: ["Người bán hàng", "Khách hàng"],
+        },
+        printPaper,
+        win,
+      );
     } catch (err) {
       win.close();
       if (is401(err)) return onUnauthorized();
       setError(errorText(err, "Xuất hóa đơn thất bại."));
+      toastError(errorText(err, "Xuất hóa đơn thất bại."));
     }
   };
 
@@ -1222,6 +1228,7 @@ export default function OrdersSection({
               <button
                 type="button"
                 disabled={saving}
+                data-enter-save
                 onClick={() => void createOrder()}
                 className={primaryBtnCls}
               >
@@ -1356,12 +1363,13 @@ export default function OrdersSection({
             </div>
 
             <div className="mt-6 flex flex-wrap justify-end gap-3">
+              <PrintPaperSelect paper={printPaper} onChange={setPrintPaper} />
               <button
                 type="button"
                 onClick={() => void printInvoice()}
                 className={ghostBtnCls}
               >
-                <Printer className="size-4" aria-hidden /> Xuất hóa đơn
+                <Printer className="size-4" aria-hidden /> In hóa đơn
               </button>
               <button
                 type="button"
@@ -1373,6 +1381,7 @@ export default function OrdersSection({
               <button
                 type="button"
                 disabled={saving}
+                data-enter-save
                 onClick={() => void saveDetail()}
                 className={primaryBtnCls}
               >

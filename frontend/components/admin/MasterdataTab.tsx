@@ -50,6 +50,8 @@ import {
   subtreeIds,
 } from "./adminUi";
 import { OpsModal } from "./opsUi";
+import { deleteWithUndo, toastError, toastSuccess } from "./adminToast";
+import { useSessionState } from "./listUi";
 
 type Kind = "categories" | "brands" | "units" | "warehouses" | "suppliers";
 
@@ -177,16 +179,15 @@ export default function MasterdataTab({
   staff?: StaffMember[];
   onUnauthorized: () => void;
 }) {
-  const [kind, setKind] = useState<Kind>("categories");
+  const [kind, setKind] = useSessionState<Kind>("masterdata:kind", "categories");
   const [rows, setRows] = useState<Row[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [msg, setMsg] = useState<string | null>(null);
-  const [search, setSearch] = useState("");
+  const [search, setSearch] = useSessionState("masterdata:search", "");
   const [form, setForm] = useState<FormState | null>(null);
   const [editingId, setEditingId] = useState<number | null>(null);
   const [saving, setSaving] = useState(false);
-  const [deletingId, setDeletingId] = useState<number | null>(null);
 
   const def = KINDS.find((k) => k.kind === kind) ?? KINDS[0];
 
@@ -322,12 +323,14 @@ export default function MasterdataTab({
           body: JSON.stringify(payload),
         });
         setMsg(`Đã cập nhật ${def.singular} “${str(payload.name ?? payload.warehouse_name ?? payload.supplier_name)}”.`);
+        toastSuccess(`Đã cập nhật ${def.singular} “${str(payload.name ?? payload.warehouse_name ?? payload.supplier_name)}”.`);
       } else {
         await apiFetch(`/admin/masterdata/${kind}/`, {
           method: "POST",
           body: JSON.stringify(payload),
         });
         setMsg(`Đã tạo ${def.singular} “${str(payload.name ?? payload.warehouse_name ?? payload.supplier_name)}”.`);
+        toastSuccess(`Đã tạo ${def.singular} “${str(payload.name ?? payload.warehouse_name ?? payload.supplier_name)}”.`);
       }
       setForm(null);
       setEditingId(null);
@@ -335,35 +338,52 @@ export default function MasterdataTab({
     } catch (err) {
       if (is401(err)) return onUnauthorized();
       setError(errorText(err, `Lưu ${def.singular} thất bại.`));
+      toastError(errorText(err, `Lưu ${def.singular} thất bại.`));
     } finally {
       setSaving(false);
     }
   };
 
-  const remove = async (row: Row) => {
+  const remove = (row: Row) => {
     const id = idOf(row.id);
     if (id === null) return;
-    const extra =
-      kind === "categories"
-        ? " Loại con và sản phẩm thuộc loại này có thể bị ảnh hưởng — kiểm tra lại sau khi xóa."
-        : "";
-    if (!window.confirm(`Xóa ${def.singular} “${rowName(row)}”?${extra}`)) return;
-    setDeletingId(id);
-    setError(null);
-    try {
-      await apiFetch(`/admin/masterdata/${kind}/${id}/`, { method: "DELETE" });
-      if (editingId === id) {
-        setForm(null);
-        setEditingId(null);
-      }
-      setMsg(`Đã xóa ${def.singular} “${rowName(row)}”.`);
-      await load(kind);
-    } catch (err) {
-      if (is401(err)) return onUnauthorized();
-      setError(errorText(err, `Xóa ${def.singular} thất bại.`));
-    } finally {
-      setDeletingId(null);
+    // Loại sản phẩm có loại con/sản phẩm phụ thuộc: vẫn hỏi xác nhận
+    // trước, sau đó mới vào cửa sổ hoàn tác như các mục khác.
+    if (
+      kind === "categories" &&
+      !window.confirm(
+        `Xóa ${def.singular} “${rowName(row)}”? Loại con và sản phẩm thuộc loại này có thể bị ảnh hưởng — kiểm tra lại sau khi xóa.`,
+      )
+    ) {
+      return;
     }
+    setError(null);
+    setMsg(null);
+    const index = rows.findIndex((r) => idOf(r.id) === id);
+    const restoreRow = () =>
+      setRows((prev) => {
+        if (prev.some((r) => idOf(r.id) === id)) return prev;
+        const next = [...prev];
+        next.splice(Math.min(Math.max(index, 0), next.length), 0, row);
+        return next;
+      });
+    setRows((prev) => prev.filter((r) => idOf(r.id) !== id));
+    if (editingId === id) {
+      setForm(null);
+      setEditingId(null);
+    }
+    const deleteKind = kind;
+    deleteWithUndo({
+      message: `Đã xóa ${def.singular} “${rowName(row)}”.`,
+      perform: () =>
+        apiFetch(`/admin/masterdata/${deleteKind}/${id}/`, { method: "DELETE" }),
+      onUndone: restoreRow,
+      onDone: () => load(deleteKind),
+      onError: (err) => {
+        restoreRow();
+        if (is401(err)) onUnauthorized();
+      },
+    });
   };
 
   const tableFields = def.fields.filter((f) => !f.hideInTable);
@@ -610,7 +630,6 @@ export default function MasterdataTab({
               </thead>
               <tbody>
                 {visible.map(({ row, depth }) => {
-                  const id = idOf(row.id);
                   return (
                     <tr
                       key={String(row.id)}
@@ -641,15 +660,10 @@ export default function MasterdataTab({
                           </button>
                           <button
                             type="button"
-                            disabled={id !== null && deletingId === id}
                             onClick={() => void remove(row)}
                             className={`${smallBtnCls} hover:text-red-300`}
                           >
-                            {id !== null && deletingId === id ? (
-                              <LoaderCircle className="size-4 animate-spin" aria-hidden />
-                            ) : (
-                              <Trash2 className="size-4" aria-hidden />
-                            )}
+                            <Trash2 className="size-4" aria-hidden />
                             Xóa
                           </button>
                         </div>

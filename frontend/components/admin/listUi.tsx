@@ -10,6 +10,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ChevronLeft, ChevronRight, LoaderCircle, RotateCcw, Search } from "lucide-react";
 import { apiFetch, parsePaginated } from "@/lib/api";
+import { useArrowPagination } from "./adminShortcuts";
 import type { Row, StaffMember } from "@/lib/adminOps";
 import { errorText, ghostBtnCls, inputCls, is401, labelCls, smallBtnCls } from "./adminUi";
 
@@ -39,6 +40,49 @@ const DEFAULT_FILTERS: ListFilters = {
   extra: {},
 };
 
+const LIST_STATE_PREFIX = "hole-admin-list:";
+
+function readPersistedFilters(endpoint: string): Partial<ListFilters> | null {
+  try {
+    const raw = window.sessionStorage.getItem(LIST_STATE_PREFIX + endpoint);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<ListFilters>;
+    return parsed && typeof parsed === "object" ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * State nhớ trong phiên trình duyệt theo khóa menu (bộ lọc/trang của
+ * các tab không dùng useServerList: khách hàng, nhật ký, tìm kiếm...).
+ * Quay lại menu trong cùng phiên là thấy nguyên trạng thái cũ.
+ */
+export function useSessionState<T>(
+  key: string,
+  initial: T,
+): [T, React.Dispatch<React.SetStateAction<T>>] {
+  const [value, setValue] = useState<T>(() => {
+    try {
+      const raw = window.sessionStorage.getItem(LIST_STATE_PREFIX + key);
+      return raw !== null ? (JSON.parse(raw) as T) : initial;
+    } catch {
+      return initial;
+    }
+  });
+  useEffect(() => {
+    try {
+      window.sessionStorage.setItem(
+        LIST_STATE_PREFIX + key,
+        JSON.stringify(value),
+      );
+    } catch {
+      /* storage bị chặn: bỏ qua */
+    }
+  }, [key, value]);
+  return [value, setValue];
+}
+
 export function useServerList(
   endpoint: string,
   opts: {
@@ -49,11 +93,33 @@ export function useServerList(
     initial?: Partial<ListFilters>;
   },
 ) {
-  const [filters, setFilters] = useState<ListFilters>({
-    ...DEFAULT_FILTERS,
-    ...opts.initial,
-    extra: { ...DEFAULT_FILTERS.extra, ...(opts.initial?.extra ?? {}) },
+  const [filters, setFilters] = useState<ListFilters>(() => {
+    // Nhớ bộ lọc/trang khi quay lại menu (sessionStorage theo endpoint);
+    // initial của caller vẫn thắng các trường nó chỉ định rõ.
+    const persisted =
+      typeof window !== "undefined" ? readPersistedFilters(endpoint) : null;
+    return {
+      ...DEFAULT_FILTERS,
+      ...(persisted ?? {}),
+      ...opts.initial,
+      extra: {
+        ...DEFAULT_FILTERS.extra,
+        ...(persisted?.extra ?? {}),
+        ...(opts.initial?.extra ?? {}),
+      },
+    };
   });
+
+  useEffect(() => {
+    try {
+      window.sessionStorage.setItem(
+        LIST_STATE_PREFIX + endpoint,
+        JSON.stringify(filters),
+      );
+    } catch {
+      /* storage bị chặn: bỏ qua */
+    }
+  }, [endpoint, filters]);
   const [rows, setRows] = useState<Row[]>([]);
   const [count, setCount] = useState(0);
   const [totalPages, setTotalPages] = useState(1);
@@ -103,6 +169,11 @@ export function useServerList(
       .then((data) => {
         if (cancelled) return;
         const parsed = parsePaginated<Row>(data);
+        if (parsed.rows.length === 0 && page > 1 && parsed.count > 0) {
+          // Trang đã nhớ vượt quá dữ liệu hiện tại: về trang cuối.
+          setFilters((f) => ({ ...f, page: Math.max(1, parsed.totalPages) }));
+          return;
+        }
         setRows(parsed.rows);
         setCount(parsed.count);
         setTotalPages(Math.max(1, parsed.totalPages));
@@ -313,13 +384,24 @@ export function FilterBar({
 
 export function Pager({ list }: { list: ServerList }) {
   const { page, pageSize } = list.filters;
+  const rootRef = useRef<HTMLDivElement>(null);
+  useArrowPagination({
+    page,
+    totalPages: list.totalPages,
+    loading: list.loading,
+    onPage: (p) => list.patch({ page: p }),
+    rootRef,
+  });
   const from = list.count === 0 ? 0 : (page - 1) * pageSize + 1;
   const to = Math.min(list.count, page * pageSize);
   return (
-    <div className="mt-4 flex flex-wrap items-center gap-3">
-      <p className="text-sm text-emerald-100/65">
+    <div ref={rootRef} className="mt-4 flex flex-wrap items-center gap-3">
+      <p className="text-sm text-emerald-100/65 tabular-nums">
         Hiển thị {from.toLocaleString("vi-VN")}–{to.toLocaleString("vi-VN")} /{" "}
         {list.count.toLocaleString("vi-VN")} · Trang {page}/{list.totalPages}
+        <span className="ml-2 hidden text-emerald-100/40 lg:inline">
+          (←/→ chuyển trang)
+        </span>
       </p>
       <label className="ml-auto flex items-center gap-2 text-sm text-emerald-100/65">
         Mỗi trang
@@ -335,7 +417,7 @@ export function Pager({ list }: { list: ServerList }) {
           ))}
         </select>
       </label>
-      <div className="flex gap-2">
+      <div className="flex w-full gap-2 sm:w-auto [&>button]:flex-1 sm:[&>button]:flex-none">
         <button
           type="button"
           disabled={page <= 1 || list.loading}
@@ -357,8 +439,9 @@ export function Pager({ list }: { list: ServerList }) {
   );
 }
 
+/** Bảng cuộn ngang trong khung riêng trên điện thoại, không vỡ layout trang. */
 export const tableWrapCls =
-  "overflow-x-auto rounded-3xl border border-emerald-400/15 bg-[#0b1f13]";
+  "max-w-full overflow-x-auto overscroll-x-contain rounded-3xl border border-emerald-400/15 bg-[#0b1f13] [scrollbar-width:thin]";
 export const thCls = "px-4 py-3 text-left font-semibold whitespace-nowrap";
 export const numThCls = `${thCls} text-right tabular-nums`;
 export const centerThCls = `${thCls} text-center`;

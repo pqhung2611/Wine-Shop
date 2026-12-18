@@ -702,6 +702,43 @@ def _save_product(request, product, data):
     return product
 
 
+def product_audit_snapshot(product):
+    """Price/state snapshot for the audit trail (old_data/new_data)."""
+    return {
+        "code": product.code, "name": product.name,
+        "is_active": product.is_active,
+        "is_bundle": bool(getattr(product, "is_bundle", False)),
+        "variants": [{
+            "id": v.id, "sku": v.sku,
+            "sale_price": str(v.sale_price)
+            if v.sale_price is not None else None,
+            "cost_price": str(v.cost_price)
+            if v.cost_price is not None else None,
+            "compare_price": str(v.compare_price)
+            if v.compare_price is not None else None,
+            "stock_alert": v.stock_alert, "is_active": v.is_active,
+        } for v in product.variants.filter(
+            deleted_at__isnull=True).order_by("sort_order", "id")],
+    }
+
+
+def price_changes(old_snapshot, new_snapshot):
+    """[{sku, field, old, new}] for variant price edits in a PATCH."""
+    old_by_sku = {v["sku"]: v for v in (old_snapshot or {}).get(
+        "variants", [])}
+    changes = []
+    for variant in (new_snapshot or {}).get("variants", []):
+        old = old_by_sku.get(variant["sku"])
+        if old is None:
+            continue
+        for field in ("sale_price", "cost_price", "compare_price"):
+            if old.get(field) != variant.get(field):
+                changes.append({"sku": variant["sku"], "field": field,
+                                "old": old.get(field),
+                                "new": variant.get(field)})
+    return changes
+
+
 class AdminProductListCreateView(APIView):
     serializer_class = AdminProductSerializer
     permission_classes = [IsStaff]
@@ -744,7 +781,7 @@ class AdminProductListCreateView(APIView):
     def post(self, request):
         product = _save_product(request, None, request.data)
         audit(request, "CATALOG", "products", product.id, "CREATE",
-              {"code": product.code, "name": product.name})
+              product_audit_snapshot(product))
         product = admin_products_queryset().get(pk=product.pk)
         return ApiResponse.success(
             data=AdminProductSerializer(
@@ -768,9 +805,15 @@ class AdminProductDetailView(APIView):
     def patch(self, request, pk):
         product = get_object_or_404(
             Product.objects.filter(deleted_at__isnull=True), pk=pk)
+        old_snapshot = product_audit_snapshot(product)
         product = _save_product(request, product, request.data)
+        new_snapshot = product_audit_snapshot(product)
+        new_snapshot["changed_fields"] = sorted(
+            request.data.keys()) if hasattr(request.data, "keys") else []
+        new_snapshot["price_changes"] = price_changes(
+            old_snapshot, new_snapshot)
         audit(request, "CATALOG", "products", product.id, "UPDATE",
-              {"code": product.code, "name": product.name})
+              new_snapshot, old_data=old_snapshot)
         return ApiResponse.success(
             data=AdminProductSerializer(
                 self._product(pk), context={"request": request}).data,

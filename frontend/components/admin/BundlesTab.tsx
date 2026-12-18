@@ -51,6 +51,7 @@ import {
   textareaCls,
 } from "./adminUi";
 import { OpsModal } from "./opsUi";
+import { deleteWithUndo, toastError, toastSuccess } from "./adminToast";
 import { FilterBar, Pager, tableWrapCls, tdCls, thCls, useServerList } from "./listUi";
 import VariantPicker from "./VariantPicker";
 
@@ -178,7 +179,6 @@ export default function BundlesTab({
   const [pendingFile, setPendingFile] = useState<File | null>(null);
   const [saving, setSaving] = useState(false);
   const [openingId, setOpeningId] = useState<number | null>(null);
-  const [deletingId, setDeletingId] = useState<number | null>(null);
   const [togglingId, setTogglingId] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
@@ -274,35 +274,48 @@ export default function BundlesTab({
           ? `Đã cập nhật “${payload.name}”.`
           : `Đã tạo “${payload.name}” (${form.category === "combo" ? "Combo" : "Gift Box"}).`,
       );
+      toastSuccess(
+        form.id
+          ? `Đã cập nhật “${payload.name}”.`
+          : `Đã tạo “${payload.name}” (${form.category === "combo" ? "Combo" : "Gift Box"}).`,
+      );
       setForm(null);
       setPendingFile(null);
       list.reload();
     } catch (err) {
       if (is401(err)) return onUnauthorized();
       setError(errorText(err, "Lưu combo / gift box thất bại."));
+      toastError(errorText(err, "Lưu combo / gift box thất bại."));
     } finally {
       setSaving(false);
     }
   };
 
-  const remove = async (row: Row) => {
+  const remove = (row: Row) => {
     const id = idOf(row.id);
     if (id === null) return;
-    if (!window.confirm(`Xóa “${textOf(row.name)}”? Sản phẩm sẽ ẩn khỏi trang bán hàng.`))
-      return;
-    setDeletingId(id);
     setError(null);
-    try {
-      await apiFetch(`/admin/bundles/${id}/`, { method: "DELETE" });
-      setSuccess(`Đã xóa “${textOf(row.name)}”.`);
-      if (form?.id === id) setForm(null);
-      list.reload();
-    } catch (err) {
-      if (is401(err)) return onUnauthorized();
-      setError(errorText(err, "Xóa thất bại."));
-    } finally {
-      setDeletingId(null);
-    }
+    setSuccess(null);
+    const index = list.rows.findIndex((r) => idOf(r.id) === id);
+    const restoreRow = () =>
+      list.setRows((prev) => {
+        if (prev.some((r) => idOf(r.id) === id)) return prev;
+        const next = [...prev];
+        next.splice(Math.min(Math.max(index, 0), next.length), 0, row);
+        return next;
+      });
+    list.setRows((prev) => prev.filter((r) => idOf(r.id) !== id));
+    if (form?.id === id) setForm(null);
+    deleteWithUndo({
+      message: `Đã xóa “${textOf(row.name)}”. Sản phẩm sẽ ẩn khỏi trang bán hàng.`,
+      perform: () => apiFetch(`/admin/bundles/${id}/`, { method: "DELETE" }),
+      onUndone: restoreRow,
+      onDone: () => list.reload(),
+      onError: (err) => {
+        restoreRow();
+        if (is401(err)) onUnauthorized();
+      },
+    });
   };
 
   const toggleActive = async (row: Row) => {
@@ -319,9 +332,13 @@ export default function BundlesTab({
       list.setRows((rows) =>
         rows.map((r) => (idOf(r.id) === id ? { ...r, is_active: next } : r)),
       );
+      toastSuccess(
+        `“${textOf(row.name)}” đã ${next ? "hiển thị" : "ẩn"} trên trang bán hàng.`,
+      );
     } catch (err) {
       if (is401(err)) return onUnauthorized();
       setError(errorText(err, "Không đổi được trạng thái hiển thị."));
+      toastError(errorText(err, "Không đổi được trạng thái hiển thị."));
     } finally {
       setTogglingId(null);
     }
@@ -721,15 +738,10 @@ export default function BundlesTab({
                           </button>
                           <button
                             type="button"
-                            disabled={id !== null && deletingId === id}
                             onClick={() => void remove(row)}
                             className={`${smallBtnCls} hover:text-red-300`}
                           >
-                            {id !== null && deletingId === id ? (
-                              <LoaderCircle className="size-4 animate-spin" aria-hidden />
-                            ) : (
-                              <Trash2 className="size-4" aria-hidden />
-                            )}
+                            <Trash2 className="size-4" aria-hidden />
                             Xóa
                           </button>
                         </div>

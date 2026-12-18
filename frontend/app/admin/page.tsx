@@ -3,9 +3,11 @@
 /**
  * Admin shell: fixed left sidebar (real shop logo) + topbar
  * (search / refresh / user / logout), responsive off-canvas on mobile.
- * Sections: Tổng quan (overview API), Đơn hàng, Tồn kho, Chia hàng,
+ * Sections: Tổng quan (overview API + biểu đồ), Đơn hàng, Tồn kho, Chia hàng,
  * Nhập hàng, Sản phẩm, Combo & Gift Box, Masterdata, Công thức,
- * Tính tiền mỗi đợt, Báo cáo & Money Bag. Big lists paginate/filter on the server.
+ * Tính tiền mỗi đợt, Báo cáo & Money Bag, Nhật ký thao tác.
+ * Topbar có chuông thông báo (đơn online mới / tồn thấp / thiếu quỹ).
+ * Big lists paginate/filter on the server.
  */
 
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
@@ -29,12 +31,16 @@ import {
   Menu,
   Package,
   PackagePlus,
+  Moon,
   RefreshCw,
+  ScrollText,
+  Sun,
   Search,
   Users,
   X,
 } from "lucide-react";
 import Loading from "@/components/common/Loading";
+import AuditLogTab from "@/components/admin/AuditLogTab";
 import BatchSettlementTab from "@/components/admin/BatchSettlementTab";
 import BatchManagementTab from "@/components/admin/BatchManagementTab";
 import BundlesTab from "@/components/admin/BundlesTab";
@@ -42,6 +48,9 @@ import CatalogTab from "@/components/admin/CatalogTab";
 import CustomersTab from "@/components/admin/CustomersTab";
 import InventorySection from "@/components/admin/InventorySection";
 import MasterdataTab from "@/components/admin/MasterdataTab";
+import NotificationBell from "@/components/admin/NotificationBell";
+import AdminToaster from "@/components/admin/adminToast";
+import { AdminEnterToSave } from "@/components/admin/adminShortcuts";
 import OrdersSection from "@/components/admin/OrdersSection";
 import OverviewTab, { type AdminTabId } from "@/components/admin/OverviewTab";
 import { PurchasesSection, TransfersSection } from "@/components/admin/OpsSections";
@@ -77,6 +86,7 @@ const NAV: { id: Tab; label: string; icon: typeof ClipboardList }[] = [
   { id: "lots", label: "Lô nhập hàng", icon: PackagePlus },
   { id: "adjustments", label: "Phiếu điều chỉnh", icon: Scale },
   { id: "sales", label: "Báo cáo & Money Bag", icon: BarChart3 },
+  { id: "audit", label: "Nhật ký thao tác", icon: ScrollText },
 ];
 
 function asRow(value: unknown): Row {
@@ -97,6 +107,47 @@ export default function AdminDashboardPage() {
   const [overviewError, setOverviewError] = useState<string | null>(null);
   const [refreshNonce, setRefreshNonce] = useState(0);
   const [topSearch, setTopSearch] = useState("");
+  const [theme, setTheme] = useState<"dark" | "light">("dark");
+
+  useEffect(() => {
+    const t = window.setTimeout(() => {
+      try {
+        if (window.localStorage.getItem("hole-admin-theme") === "light") {
+          setTheme("light");
+        }
+      } catch {
+        /* storage bị chặn: giữ tối */
+      }
+    }, 0);
+    return () => window.clearTimeout(t);
+  }, []);
+
+  const toggleTheme = () => {
+    setTheme((prev) => {
+      const next = prev === "dark" ? "light" : "dark";
+      try {
+        window.localStorage.setItem("hole-admin-theme", next);
+      } catch {
+        /* bỏ qua */
+      }
+      return next;
+    });
+  };
+
+  // Sidebar mobile: khóa cuộn nền + Escape để đóng.
+  useEffect(() => {
+    if (!sidebarOpen) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setSidebarOpen(false);
+    };
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [sidebarOpen]);
   const [orderQuerySeed, setOrderQuerySeed] = useState({ value: "", nonce: 0 });
 
   const [sales, setSales] = useState<Row | null>(null);
@@ -358,7 +409,13 @@ export default function AdminDashboardPage() {
   );
 
   return (
-    <div className="min-h-screen bg-[#06120b] text-emerald-50">
+    <div
+      className={`admin-shell min-h-screen overflow-x-clip bg-[#06120b] text-emerald-50 ${
+        theme === "light" ? "admin-light" : ""
+      }`}
+    >
+      <AdminToaster />
+      <AdminEnterToSave />
       {/* Desktop sidebar */}
       <aside className="fixed inset-y-0 left-0 z-40 hidden w-64 border-r border-emerald-400/15 bg-[#04120a] lg:block">
         {sidebar}
@@ -387,7 +444,7 @@ export default function AdminDashboardPage() {
         </div>
       )}
 
-      <div className="lg:pl-64">
+      <div className="min-w-0 lg:pl-64">
         <header className="sticky top-0 z-30 border-b border-emerald-400/15 bg-[#06120b]/92 backdrop-blur">
           <div className="flex h-16 items-center gap-3 px-4 sm:px-6 lg:px-8">
             <button
@@ -440,7 +497,29 @@ export default function AdminDashboardPage() {
                   </strong>
                 </span>
               )}
-              <button type="button" onClick={refreshAll} className={ghostBtnCls}>
+              <NotificationBell
+                onUnauthorized={toLogin}
+                onNavigate={navigate}
+                refreshNonce={refreshNonce}
+              />
+              <button
+                type="button"
+                onClick={toggleTheme}
+                aria-label={theme === "dark" ? "Chuyển giao diện sáng" : "Chuyển giao diện tối"}
+                title={theme === "dark" ? "Giao diện sáng" : "Giao diện tối"}
+                className="flex size-11 shrink-0 items-center justify-center rounded-full border border-emerald-100/25 text-emerald-50 transition hover:bg-white/5"
+              >
+                {theme === "dark" ? (
+                  <Sun className="size-5" aria-hidden />
+                ) : (
+                  <Moon className="size-5" aria-hidden />
+                )}
+              </button>
+              <button
+                type="button"
+                onClick={refreshAll}
+                className={`${ghostBtnCls} px-3.5 sm:px-5`}
+              >
                 <RefreshCw
                   className={`size-4 ${overviewLoading ? "animate-spin" : ""}`}
                   aria-hidden
@@ -450,7 +529,7 @@ export default function AdminDashboardPage() {
               <button
                 type="button"
                 onClick={() => void logout()}
-                className="inline-flex h-11 items-center justify-center gap-2 rounded-full bg-orange-500 px-5 text-sm font-semibold whitespace-nowrap text-emerald-950 transition hover:bg-orange-400"
+                className="inline-flex h-11 items-center justify-center gap-2 rounded-full bg-orange-500 px-3.5 text-sm font-semibold whitespace-nowrap text-emerald-950 transition hover:bg-orange-400 sm:px-5"
               >
                 <LogOut className="size-4" aria-hidden />
                 <span className="hidden sm:inline">Đăng xuất</span>
@@ -474,7 +553,7 @@ export default function AdminDashboardPage() {
           </form>
         </header>
 
-        <main className="mx-auto max-w-[1400px] px-4 py-6 sm:px-6 lg:px-8 lg:py-8">
+        <main className="mx-auto w-full min-w-0 max-w-[1400px] px-4 py-6 sm:px-6 lg:px-8 lg:py-8">
           {banner && (
             <p
               role="alert"
@@ -491,6 +570,8 @@ export default function AdminDashboardPage() {
               error={overviewError}
               onRetry={refreshAll}
               onNavigate={navigate}
+              onUnauthorized={toLogin}
+              refreshNonce={refreshNonce}
             />
           )}
 
@@ -710,6 +791,14 @@ export default function AdminDashboardPage() {
                 )}
               </div>
             </section>
+          )}
+
+          {tab === "audit" && (
+            <AuditLogTab
+              staff={staff}
+              onUnauthorized={toLogin}
+              refreshNonce={refreshNonce}
+            />
           )}
         </main>
       </div>
