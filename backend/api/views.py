@@ -28,6 +28,7 @@ from api.serializers import (
     AdjustmentCreateSerializer,
     TransferSerializer,
     TransferCreateSerializer,
+    TransferUpdateSerializer,
     RedeemPointsSerializer,
     PurchaseUpdateSerializer,
     MoneyBagTransactionSerializer,
@@ -655,6 +656,11 @@ class AdminOrderListView(APIView):
         batch = querying.param(request, "batch_code", "batch")
         if batch:
             qs = qs.filter(batch_code=batch)
+        supplier_name = querying.param(request, "supplier_name", "supplier")
+        if supplier_name:
+            qs = qs.filter(
+                Q(supplier_name_snapshot__icontains=supplier_name)
+                | Q(supplier__supplier_name__icontains=supplier_name))
         source = querying.param(request, "source", "source_code")
         if source:
             qs = qs.filter(
@@ -1174,6 +1180,141 @@ class AdminInventoryListView(APIView):
         return paginate(request, self, qs, InventoryRowSerializer)
 
 
+# ---------------------------------------------------------------------------
+# Editing purchases / transfers: stock is adjusted by the delta
+# between the document's old stock effect and its new one. A
+# CANCELLED document has no stock effect, so cancelling reverses
+# the move and leaving CANCELLED re-applies it. Bundle lines expand
+# to components exactly like POST. Any delta that would drive a
+# warehouse negative raises InsufficientStockError inside the
+# caller's transaction, so the whole PATCH rolls back.
+# ---------------------------------------------------------------------------
+PURCHASE_STATUS_NAMES = {
+    "DRAFT": "Nháp", "ORDERED": "Đã đặt hàng",
+    "RECEIVED": "Đã nhận hàng", "COMPLETED": "Hoàn thành",
+    "CANCELLED": "Đã hủy",
+}
+TRANSFER_STATUS_NAMES = {
+    "DRAFT": "Nháp", "IN_TRANSIT": "Đang chuyển",
+    "COMPLETED": "Hoàn thành", "CANCELLED": "Đã hủy",
+}
+
+
+class _DocumentEditError(Exception):
+    """400-worthy edit problem; raised inside atomic() to roll back."""
+
+    def __init__(self, message, errors):
+        super().__init__(message)
+        self.message = message
+        self.errors = errors
+
+
+def _document_edit_response(exc):
+    return ApiResponse.error(message=exc.message, errors=exc.errors,
+                             status_code=status.HTTP_400_BAD_REQUEST)
+
+
+def _resolve_document_status(model, code, known_names):
+    """Existing status row, provisioning known codes; unknown -> 400."""
+    code = (code or "").strip().upper()
+    existing = model.objects.filter(
+        code=code, deleted_at__isnull=True).first()
+    if existing is not None:
+        return existing
+    if code in known_names:
+        return services.get_or_create_lookup(model, code, known_names[code])
+    raise _DocumentEditError(
+        f"Trạng thái '{code}' không hợp lệ; trạng thái hợp lệ: "
+        f"{', '.join(known_names)}.",
+        {"status_code": "Invalid status code."})
+
+
+def _fetch_stock_variants(variant_ids):
+    """Variants with bundle components prefetched (like POST)."""
+    return {v.id: v for v in ProductVariant.objects.filter(
+        id__in=variant_ids, deleted_at__isnull=True)
+        .select_related("product").prefetch_related(Prefetch(
+            "combo_items",
+            queryset=ComboItem.objects.filter(deleted_at__isnull=True)
+            .select_related("component_variant",
+                            "component_variant__product")))}
+
+
+def _live_document_items(item_model, fk_name, document):
+    """Live lines with variants + bundle components prefetched."""
+    return list(item_model.objects.filter(
+        **{fk_name: document, "deleted_at__isnull": True})
+        .select_related("product_variant", "product_variant__product")
+        .prefetch_related(Prefetch(
+            "product_variant__combo_items",
+            queryset=ComboItem.objects.filter(deleted_at__isnull=True)
+            .select_related("component_variant",
+                            "component_variant__product")))
+        .order_by("id"))
+
+
+def _merge_stock_delta(deltas, warehouse, requirements, sign):
+    for variant_id, entry in requirements.items():
+        key = (warehouse.id, variant_id)
+        merged = deltas.setdefault(key, {
+            "warehouse": warehouse, "variant": entry["variant"],
+            "delta": Decimal("0"), "notes": []})
+        merged["delta"] += sign * entry["quantity"]
+        for note in entry["notes"]:
+            if note not in merged["notes"]:
+                merged["notes"].append(note)
+
+
+def _apply_stock_deltas(deltas, *, type_code, type_name, reference_type,
+                        reference_id, user, note):
+    """Apply signed per-warehouse deltas + ledger, or raise
+    InsufficientStockError (400, caller rolls back) when any
+    warehouse would go negative. Returns the inventory transaction,
+    or None when every delta is zero."""
+    entries = [entry for entry in deltas.values() if entry["delta"]]
+    if not entries:
+        return None
+    entries.sort(key=lambda e: (e["warehouse"].id, e["variant"].id))
+    rows = {(row.warehouse_id, row.product_variant_id): row
+            for row in WarehouseInventory.objects.select_for_update()
+            .filter(warehouse_id__in={e["warehouse"].id for e in entries},
+                    product_variant_id__in={e["variant"].id
+                                            for e in entries})
+            .order_by("warehouse_id", "product_variant_id")}
+    insufficient = []
+    for entry in entries:
+        if entry["delta"] >= 0:
+            continue
+        row = rows.get((entry["warehouse"].id, entry["variant"].id))
+        available = row.quantity if row else Decimal("0")
+        if available + entry["delta"] < 0:
+            variant = entry["variant"]
+            insufficient.append({
+                "product_variant_id": variant.id,
+                "sku": variant.sku,
+                "product_name": variant.product.name,
+                "required": str(-entry["delta"]),
+                "available": str(available),
+                "warehouse_id": entry["warehouse"].id,
+                "warehouse_code": entry["warehouse"].warehouse_code,
+                "warehouse_name": entry["warehouse"].warehouse_name,
+            })
+    if insufficient:
+        raise services.InsufficientStockError(insufficient)
+    txn = services.create_inventory_transaction(
+        type_code=type_code, type_name=type_name,
+        reference_type=reference_type, reference_id=reference_id,
+        user=user, note=note)
+    for entry in entries:
+        services.apply_inventory_change(
+            warehouse=entry["warehouse"], variant=entry["variant"],
+            delta=entry["delta"],
+            movement_code="IN" if entry["delta"] > 0 else "OUT",
+            transaction_obj=txn, user=user,
+            note="; ".join(entry["notes"]) or note)
+    return txn
+
+
 class AdminPurchaseListCreateView(APIView):
     serializer_class = PurchaseSerializer
     permission_classes = [IsStaff]
@@ -1183,7 +1324,10 @@ class AdminPurchaseListCreateView(APIView):
         qs = (Purchase.objects.filter(deleted_at__isnull=True)
               .select_related("purchase_status", "supplier", "warehouse",
                               "purchase_staff")
-              .prefetch_related("items"))
+              .prefetch_related(Prefetch(
+                  "items",
+                  queryset=PurchaseItem.objects.filter(
+                      deleted_at__isnull=True).order_by("id"))))
         qs = querying.apply_status(qs, request, "purchase_status__code")
         search = querying.search_term(request)
         if search:
@@ -1381,8 +1525,13 @@ class AdminPurchaseListCreateView(APIView):
             purchase.inventory_transaction = txn
             purchase.save(update_fields=["inventory_transaction", "updated_at"])
 
-        purchase = Purchase.objects.select_related("purchase_status") \
-            .prefetch_related("items").get(pk=purchase.pk)
+        purchase = Purchase.objects.select_related(
+            "purchase_status", "supplier", "warehouse", "purchase_staff") \
+            .prefetch_related(Prefetch(
+                "items",
+                queryset=PurchaseItem.objects.filter(
+                    deleted_at__isnull=True).order_by("id"))) \
+            .get(pk=purchase.pk)
         return ApiResponse.success(data=PurchaseSerializer(purchase).data,
                                    message="Purchase created; stock increased.",
                                    status_code=status.HTTP_201_CREATED)
@@ -1394,40 +1543,240 @@ class AdminPurchaseDetailView(APIView):
 
     def _purchase(self, pk):
         return get_object_or_404(
-            Purchase.objects.select_related("purchase_status")
-            .prefetch_related("items"), pk=pk, deleted_at__isnull=True)
+            Purchase.objects.select_related(
+                "purchase_status", "supplier", "warehouse",
+                "purchase_staff")
+            .prefetch_related(Prefetch(
+                "items",
+                queryset=PurchaseItem.objects.filter(
+                    deleted_at__isnull=True).order_by("id"))),
+            pk=pk, deleted_at__isnull=True)
 
     def get(self, request, pk):
         return ApiResponse.success(
             data=PurchaseSerializer(self._purchase(pk)).data)
 
     def patch(self, request, pk):
-        purchase = self._purchase(pk)
+        """Edit a purchase; stock follows the delta.
+
+        supplier_id / supplier_name (find-or-create like POST),
+        warehouse_id, purchase_date, order-level discount_amount
+        and items[] (full line replacement) are editable. When
+        items, warehouse or status change, stock moves by
+        (new effect - old effect) with bundles expanded; CANCELLED
+        has no stock effect, so cancelling reverses the stock-in
+        and leaving CANCELLED re-applies it. A delta that would
+        make a warehouse negative is a 400 and rolls everything
+        back. total_amount = sum(quantity * unit_cost
+        - line discount) - order-level discount; replacing items
+        without discount_amount keeps the previous order-level
+        discount.
+        """
+        self._purchase(pk)  # 404 before validating the body
         serializer = PurchaseUpdateSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         data = serializer.validated_data
-        if data.get("status_code"):
-            purchase.purchase_status = get_object_or_404(
-                PurchaseStatus, code=data["status_code"],
-                deleted_at__isnull=True)
-        if "batch_code" in data or "batch" in data:
-            purchase.batch_code = (data.get("batch_code")
-                                   or data.get("batch") or None)
-        if "note" in data:
-            purchase.note = data["note"] or None
-        if "purchase_staff_id" in data:
-            if data["purchase_staff_id"] is not None:
-                get_object_or_404(Staff, pk=data["purchase_staff_id"],
-                                  deleted_at__isnull=True)
-            purchase.purchase_staff_id = data["purchase_staff_id"]
-        cash_returned = data.get("is_cash_returned",
-                                 data.get("da_chuyen_lai"))
-        if cash_returned is True and purchase.cash_returned_at is None:
-            purchase.cash_returned_at = timezone.now()
-        elif cash_returned is False:
-            purchase.cash_returned_at = None
-        purchase.updated_by = request.user
-        purchase.save()
+        try:
+            with transaction.atomic():
+                purchase = get_object_or_404(
+                    Purchase.objects.select_for_update(of=("self",))
+                    .select_related("purchase_status", "supplier",
+                                    "warehouse", "purchase_staff"),
+                    pk=pk, deleted_at__isnull=True)
+                old_status_code = purchase.purchase_status.code
+                old_warehouse = purchase.warehouse
+                old_items = _live_document_items(
+                    PurchaseItem, "purchase", purchase)
+
+                new_status = purchase.purchase_status
+                if data.get("status_code"):
+                    new_status = _resolve_document_status(
+                        PurchaseStatus, data["status_code"],
+                        PURCHASE_STATUS_NAMES)
+                new_status_code = new_status.code
+
+                supplier = purchase.supplier
+                if data.get("supplier_id"):
+                    supplier = get_object_or_404(
+                        Supplier, pk=data["supplier_id"], is_active=True,
+                        deleted_at__isnull=True)
+                elif (data.get("supplier_name") or "").strip():
+                    supplier_name = data["supplier_name"].strip()
+                    supplier = Supplier.objects.filter(
+                        supplier_name__iexact=supplier_name,
+                        deleted_at__isnull=True).first()
+                    if supplier is None:
+                        supplier = Supplier.objects.create(
+                            supplier_code=services.next_code(
+                                Supplier, "supplier_code", "SUP"),
+                            supplier_name=supplier_name,
+                            created_by=request.user,
+                            updated_by=request.user)
+
+                warehouse = old_warehouse
+                if data.get("warehouse_id"):
+                    warehouse = get_object_or_404(
+                        Warehouse, pk=data["warehouse_id"],
+                        is_active=True, deleted_at__isnull=True)
+
+                if "purchase_staff_id" in data \
+                        and data["purchase_staff_id"] is not None:
+                    get_object_or_404(
+                        Staff, pk=data["purchase_staff_id"],
+                        deleted_at__isnull=True)
+
+                # Lines + money.
+                new_lines = None
+                total_amount = purchase.total_amount
+                if "items" in data:
+                    variant_ids = [i["resolved_variant_id"]
+                                   for i in data["items"]]
+                    variants = _fetch_stock_variants(variant_ids)
+                    missing = [vid for vid in variant_ids
+                               if vid not in variants]
+                    if missing:
+                        raise _DocumentEditError(
+                            "Sản phẩm không tồn tại.",
+                            {"items": "Unknown product_variant_id(s): "
+                                      f"{missing}"})
+                    new_lines = []
+                    line_total = Decimal("0")
+                    for item in data["items"]:
+                        variant = variants[item["resolved_variant_id"]]
+                        quantity = Decimal(item["quantity"])
+                        unit_cost = services.money(item["unit_cost"])
+                        discount = services.money(
+                            item.get("discount_amount") or 0)
+                        subtotal = services.money(
+                            quantity * unit_cost - discount)
+                        if subtotal < 0:
+                            raise _DocumentEditError(
+                                "Chiết khấu dòng lớn hơn thành tiền "
+                                f"của {variant.sku}.",
+                                {"items": "discount_amount too large "
+                                          f"for {variant.sku}."})
+                        line_total += subtotal
+                        new_lines.append((variant, quantity, unit_cost,
+                                          discount, subtotal))
+                    if "discount_amount" in data:
+                        order_discount = services.money(
+                            data["discount_amount"])
+                    else:
+                        # Keep the previous order-level discount:
+                        # old line subtotals - old total.
+                        order_discount = sum(
+                            (item.subtotal for item in old_items),
+                            Decimal("0")) - purchase.total_amount
+                    if order_discount > line_total:
+                        raise _DocumentEditError(
+                            "Chiết khấu tổng lớn hơn tổng tiền hàng; "
+                            "hãy gửi discount_amount mới nhỏ hơn.",
+                            {"discount_amount":
+                             "Discount exceeds total."})
+                    total_amount = services.money(
+                        line_total - order_discount)
+                elif "discount_amount" in data:
+                    line_total = sum(
+                        (item.subtotal for item in old_items),
+                        Decimal("0"))
+                    order_discount = services.money(
+                        data["discount_amount"])
+                    if order_discount > line_total:
+                        raise _DocumentEditError(
+                            "Chiết khấu tổng lớn hơn tổng tiền hàng.",
+                            {"discount_amount":
+                             "Discount exceeds total."})
+                    total_amount = services.money(
+                        line_total - order_discount)
+
+                # Stock delta when items / warehouse / status move.
+                if ("items" in data
+                        or warehouse.id != old_warehouse.id
+                        or new_status_code != old_status_code):
+                    old_stock_lines = [
+                        (item.product_variant, item.quantity)
+                        for item in old_items]
+                    new_stock_lines = (
+                        [(variant, quantity)
+                         for variant, quantity, *_ in new_lines]
+                        if new_lines is not None else old_stock_lines)
+                    deltas = {}
+                    if new_status_code != "CANCELLED":
+                        _merge_stock_delta(
+                            deltas, warehouse,
+                            services.expand_requirements(
+                                new_stock_lines), +1)
+                    if old_status_code != "CANCELLED":
+                        _merge_stock_delta(
+                            deltas, old_warehouse,
+                            services.expand_requirements(
+                                old_stock_lines), -1)
+                    txn = _apply_stock_deltas(
+                        deltas, type_code="PURCHASE",
+                        type_name="Nhập hàng",
+                        reference_type="PURCHASE",
+                        reference_id=purchase.id, user=request.user,
+                        note=f"Điều chỉnh nhập hàng "
+                             f"{purchase.purchase_no}")
+                    if txn is not None \
+                            and purchase.inventory_transaction_id is None:
+                        purchase.inventory_transaction = txn
+
+                purchase.purchase_status = new_status
+                purchase.supplier = supplier
+                purchase.supplier_name_snapshot = supplier.supplier_name
+                purchase.warehouse = warehouse
+                purchase.warehouse_name_snapshot = \
+                    warehouse.warehouse_name
+                purchase.total_amount = total_amount
+                if "purchase_date" in data:
+                    purchase.purchase_date = data["purchase_date"]
+                if "received_date" in data:
+                    purchase.received_date = data["received_date"]
+                if "batch_code" in data or "batch" in data:
+                    purchase.batch_code = (data.get("batch_code")
+                                           or data.get("batch") or None)
+                if "note" in data:
+                    purchase.note = data["note"] or None
+                if "purchase_staff_id" in data:
+                    purchase.purchase_staff_id = \
+                        data["purchase_staff_id"]
+                cash_returned = data.get(
+                    "is_cash_returned", data.get("da_chuyen_lai"))
+                if cash_returned is True \
+                        and purchase.cash_returned_at is None:
+                    purchase.cash_returned_at = timezone.now()
+                elif cash_returned is False:
+                    purchase.cash_returned_at = None
+                purchase.updated_by = request.user
+                purchase.save()
+
+                if new_lines is not None:
+                    PurchaseItem.objects.filter(
+                        purchase=purchase,
+                        deleted_at__isnull=True).update(
+                        deleted_at=timezone.now(),
+                        deleted_by=request.user)
+                    PurchaseItem.objects.bulk_create([
+                        PurchaseItem(
+                            purchase=purchase,
+                            product_variant=variant,
+                            sku_snapshot=variant.sku,
+                            product_name_snapshot=variant.product.name,
+                            quantity=quantity, unit_cost=unit_cost,
+                            discount_amount=discount,
+                            subtotal=subtotal,
+                            created_by=request.user,
+                            updated_by=request.user,
+                        ) for variant, quantity, unit_cost, discount,
+                        subtotal in new_lines
+                    ])
+        except _DocumentEditError as exc:
+            return _document_edit_response(exc)
+        except services.InsufficientStockError as exc:
+            return insufficient_stock_response(exc)
+        except services.BundleConfigurationError as exc:
+            return bundle_configuration_response(exc)
         return ApiResponse.success(
             data=PurchaseSerializer(self._purchase(pk)).data,
             message="Purchase updated.")
@@ -1652,9 +2001,15 @@ class AdminTransferListCreateView(APIView):
     def get(self, request):
         qs = (Transfer.objects.filter(deleted_at__isnull=True)
               .select_related("transfer_status", "transfer_reason",
-                              "source_warehouse", "destination_warehouse",
+                              "source_warehouse",
+                              "source_warehouse__manager_staff",
+                              "destination_warehouse",
+                              "destination_warehouse__manager_staff",
                               "transfer_staff", "received_staff")
-              .prefetch_related("items"))
+              .prefetch_related(Prefetch(
+                  "items",
+                  queryset=TransferItem.objects.filter(
+                      deleted_at__isnull=True).order_by("id"))))
         qs = querying.apply_status(qs, request, "transfer_status__code")
         search = querying.search_term(request)
         if search:
@@ -1849,8 +2204,15 @@ class AdminTransferListCreateView(APIView):
                                          "updated_at"])
 
         transfer = Transfer.objects.select_related(
-            "transfer_status", "transfer_reason") \
-            .prefetch_related("items").get(pk=transfer.pk)
+            "transfer_status", "transfer_reason", "source_warehouse",
+            "source_warehouse__manager_staff", "destination_warehouse",
+            "destination_warehouse__manager_staff", "transfer_staff",
+            "received_staff") \
+            .prefetch_related(Prefetch(
+                "items",
+                queryset=TransferItem.objects.filter(
+                    deleted_at__isnull=True).order_by("id"))) \
+            .get(pk=transfer.pk)
         return ApiResponse.success(
             data=TransferSerializer(transfer).data,
             message="Transfer completed; stock moved.",
@@ -1861,12 +2223,190 @@ class AdminTransferDetailView(APIView):
     serializer_class = TransferSerializer
     permission_classes = [IsStaff]
 
+    def _transfer(self, pk):
+        return get_object_or_404(
+            Transfer.objects.select_related(
+                "transfer_status", "transfer_reason", "source_warehouse",
+                "source_warehouse__manager_staff",
+                "destination_warehouse",
+                "destination_warehouse__manager_staff", "transfer_staff",
+                "received_staff")
+            .prefetch_related(Prefetch(
+                "items",
+                queryset=TransferItem.objects.filter(
+                    deleted_at__isnull=True).order_by("id"))),
+            pk=pk, deleted_at__isnull=True)
+
     def get(self, request, pk):
-        transfer = get_object_or_404(
-            Transfer.objects.select_related("transfer_status",
-                                            "transfer_reason")
-            .prefetch_related("items"), pk=pk, deleted_at__isnull=True)
-        return ApiResponse.success(data=TransferSerializer(transfer).data)
+        return ApiResponse.success(
+            data=TransferSerializer(self._transfer(pk)).data)
+
+    def patch(self, request, pk):
+        """Edit a transfer; stock follows the delta on both sides.
+
+        note, items[] (full line replacement) and status_code are
+        editable, as are source/destination warehouse, transfer_date
+        and received/transfer staff. When items, warehouses or
+        status change, stock moves by (new effect - old effect)
+        with bundles expanded: the source warehouse is debited and
+        the destination credited. CANCELLED has no stock effect, so
+        cancelling reverses the move and leaving CANCELLED (e.g.
+        back to COMPLETED) re-applies it. A delta that would make
+        either warehouse negative is a 400 and rolls everything
+        back.
+        """
+        self._transfer(pk)  # 404 before validating the body
+        serializer = TransferUpdateSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        try:
+            with transaction.atomic():
+                transfer = get_object_or_404(
+                    Transfer.objects.select_for_update(of=("self",))
+                    .select_related("transfer_status", "transfer_reason",
+                                    "source_warehouse",
+                                    "destination_warehouse",
+                                    "transfer_staff", "received_staff"),
+                    pk=pk, deleted_at__isnull=True)
+                old_status_code = transfer.transfer_status.code
+                old_source = transfer.source_warehouse
+                old_destination = transfer.destination_warehouse
+                old_items = _live_document_items(
+                    TransferItem, "transfer", transfer)
+
+                new_status = transfer.transfer_status
+                if data.get("status_code"):
+                    new_status = _resolve_document_status(
+                        TransferStatus, data["status_code"],
+                        TRANSFER_STATUS_NAMES)
+                new_status_code = new_status.code
+
+                source = old_source
+                if data.get("source_warehouse_id"):
+                    source = get_object_or_404(
+                        Warehouse, pk=data["source_warehouse_id"],
+                        is_active=True, deleted_at__isnull=True)
+                destination = old_destination
+                if data.get("destination_warehouse_id"):
+                    destination = get_object_or_404(
+                        Warehouse, pk=data["destination_warehouse_id"],
+                        is_active=True, deleted_at__isnull=True)
+                if source.id == destination.id:
+                    raise _DocumentEditError(
+                        "Kho chia và kho nhận phải khác nhau.",
+                        {"destination_warehouse_id":
+                         "Must differ from source."})
+
+                for field in ("received_staff_id", "transfer_staff_id"):
+                    if data.get(field) is not None:
+                        get_object_or_404(
+                            Staff, pk=data[field],
+                            deleted_at__isnull=True)
+
+                new_lines = None
+                if "items" in data:
+                    variant_ids = [i["resolved_variant_id"]
+                                   for i in data["items"]]
+                    variants = _fetch_stock_variants(variant_ids)
+                    missing = [vid for vid in variant_ids
+                               if vid not in variants]
+                    if missing:
+                        raise _DocumentEditError(
+                            "Sản phẩm không tồn tại.",
+                            {"items": "Unknown product_variant_id(s): "
+                                      f"{missing}"})
+                    new_lines = [
+                        (variants[item["resolved_variant_id"]],
+                         Decimal(item["quantity"]))
+                        for item in data["items"]]
+
+                if ("items" in data
+                        or source.id != old_source.id
+                        or destination.id != old_destination.id
+                        or new_status_code != old_status_code):
+                    old_stock_lines = [
+                        (item.product_variant, item.quantity)
+                        for item in old_items]
+                    new_stock_lines = (
+                        new_lines if new_lines is not None
+                        else old_stock_lines)
+                    deltas = {}
+                    if new_status_code != "CANCELLED":
+                        requirements = services.expand_requirements(
+                            new_stock_lines)
+                        _merge_stock_delta(deltas, source,
+                                           requirements, -1)
+                        _merge_stock_delta(deltas, destination,
+                                           requirements, +1)
+                    if old_status_code != "CANCELLED":
+                        requirements = services.expand_requirements(
+                            old_stock_lines)
+                        _merge_stock_delta(deltas, old_source,
+                                           requirements, +1)
+                        _merge_stock_delta(deltas, old_destination,
+                                           requirements, -1)
+                    txn = _apply_stock_deltas(
+                        deltas, type_code="TRANSFER",
+                        type_name="Chuyển kho",
+                        reference_type="TRANSFER",
+                        reference_id=transfer.id, user=request.user,
+                        note=f"Điều chỉnh chia hàng "
+                             f"{transfer.transfer_no}")
+                    if txn is not None \
+                            and transfer.inventory_transaction_id is None:
+                        transfer.inventory_transaction = txn
+
+                transfer.transfer_status = new_status
+                transfer.source_warehouse = source
+                transfer.source_warehouse_snapshot = \
+                    source.warehouse_name
+                transfer.destination_warehouse = destination
+                transfer.destination_warehouse_snapshot = \
+                    destination.warehouse_name
+                if "note" in data:
+                    transfer.note = data["note"] or None
+                if "transfer_date" in data:
+                    transfer.transfer_date = data["transfer_date"]
+                if "received_staff_id" in data:
+                    transfer.received_staff_id = \
+                        data["received_staff_id"]
+                elif destination.id != old_destination.id:
+                    # Mirror POST: receiver defaults to the new
+                    # destination warehouse's manager.
+                    transfer.received_staff_id = \
+                        destination.manager_staff_id
+                if "transfer_staff_id" in data:
+                    transfer.transfer_staff_id = \
+                        data["transfer_staff_id"]
+                transfer.updated_by = request.user
+                transfer.save()
+
+                if new_lines is not None:
+                    TransferItem.objects.filter(
+                        transfer=transfer,
+                        deleted_at__isnull=True).update(
+                        deleted_at=timezone.now(),
+                        deleted_by=request.user)
+                    TransferItem.objects.bulk_create([
+                        TransferItem(
+                            transfer=transfer,
+                            product_variant=variant,
+                            sku_snapshot=variant.sku,
+                            product_name_snapshot=variant.product.name,
+                            quantity=quantity,
+                            created_by=request.user,
+                            updated_by=request.user,
+                        ) for variant, quantity in new_lines
+                    ])
+        except _DocumentEditError as exc:
+            return _document_edit_response(exc)
+        except services.InsufficientStockError as exc:
+            return insufficient_stock_response(exc)
+        except services.BundleConfigurationError as exc:
+            return bundle_configuration_response(exc)
+        return ApiResponse.success(
+            data=TransferSerializer(self._transfer(pk)).data,
+            message="Transfer updated.")
 
 
 # ---------------------------------------------------------------------------

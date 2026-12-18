@@ -807,19 +807,55 @@ class PurchaseCreateSerializer(serializers.Serializer):
 class PurchaseSerializer(serializers.ModelSerializer):
     status_code = serializers.CharField(source="purchase_status.code",
                                         read_only=True)
+    purchase_staff_name = serializers.CharField(
+        source="purchase_staff.full_name", read_only=True, default=None)
     is_cash_returned = serializers.SerializerMethodField()
+    # Money split for the admin UI: product_subtotal is the gross
+    # sum(quantity * unit_cost); discount_amount is everything taken
+    # off it (per-line discounts + order-level discount), i.e.
+    # product_subtotal - total_amount.
+    product_subtotal = serializers.SerializerMethodField()
+    discount_amount = serializers.SerializerMethodField()
+    total_quantity = serializers.SerializerMethodField()
     items = serializers.SerializerMethodField()
 
     @extend_schema_field(serializers.BooleanField())
     def get_is_cash_returned(self, obj):
         return obj.cash_returned_at is not None
 
+    def _live_items(self, obj):
+        return [item for item in obj.items.all()
+                if item.deleted_at is None]
+
+    def _product_subtotal(self, obj):
+        gross = sum((Decimal(item.quantity) * Decimal(item.unit_cost)
+                     for item in self._live_items(obj)), Decimal("0"))
+        return gross.quantize(Decimal("0.01"))
+
+    @extend_schema_field(serializers.CharField())
+    def get_product_subtotal(self, obj):
+        return str(self._product_subtotal(obj))
+
+    @extend_schema_field(serializers.CharField())
+    def get_discount_amount(self, obj):
+        discount = self._product_subtotal(obj) \
+            - Decimal(obj.total_amount or 0)
+        return str(discount.quantize(Decimal("0.01")))
+
+    @extend_schema_field(serializers.CharField())
+    def get_total_quantity(self, obj):
+        total = sum((Decimal(item.quantity)
+                     for item in self._live_items(obj)), Decimal("0"))
+        return str(total)
+
     class Meta:
         model = Purchase
         fields = ["id", "purchase_no", "supplier_id", "warehouse_id",
-                  "purchase_staff_id", "status_code", "inventory_transaction_id",
+                  "purchase_staff_id", "purchase_staff_name", "status_code",
+                  "inventory_transaction_id",
                   "supplier_name_snapshot", "warehouse_name_snapshot",
                   "purchase_date", "received_date", "total_amount",
+                  "product_subtotal", "discount_amount", "total_quantity",
                   "batch_code", "cash_returned_at", "is_cash_returned",
                   "note", "created_at", "items"]
 
@@ -834,7 +870,7 @@ class PurchaseSerializer(serializers.ModelSerializer):
             "unit_cost": str(item.unit_cost),
             "discount_amount": str(item.discount_amount),
             "subtotal": str(item.subtotal),
-        } for item in obj.items.all()]
+        } for item in self._live_items(obj)]
 
 
 class AdjustmentItemInputSerializer(serializers.Serializer):
@@ -1023,16 +1059,42 @@ class SalesReportSerializer(serializers.Serializer):
 
 
 class PurchaseUpdateSerializer(serializers.Serializer):
+    """PATCH /admin/purchases/<id>/ — every field optional.
+
+    ``discount_amount`` is the order-level discount (same meaning as
+    POST): total = sum(line subtotals) - discount_amount, where each
+    line subtotal is quantity * unit_cost - line discount. When
+    ``items`` is sent it replaces all lines; stock is adjusted by
+    the delta (see AdminPurchaseDetailView.patch).
+    """
+
     status_code = serializers.CharField(max_length=30, required=False)
+    supplier_id = serializers.IntegerField(required=False, allow_null=True)
+    supplier_name = serializers.CharField(max_length=255, required=False,
+                                          allow_blank=True)
+    warehouse_id = serializers.IntegerField(required=False, allow_null=True)
+    discount_amount = serializers.DecimalField(
+        max_digits=14, decimal_places=2, required=False,
+        min_value=Decimal("0"))
+    purchase_date = serializers.DateTimeField(required=False)
+    received_date = serializers.DateTimeField(required=False,
+                                              allow_null=True)
+    items = PurchaseItemInputSerializer(many=True, required=False)
     batch_code = serializers.CharField(max_length=50, required=False,
                                        allow_blank=True, allow_null=True)
     batch = serializers.CharField(max_length=50, required=False,
                                   allow_blank=True)
-    note = serializers.CharField(required=False, allow_blank=True)
+    note = serializers.CharField(required=False, allow_blank=True,
+                                 allow_null=True)
     is_cash_returned = serializers.BooleanField(required=False)
     da_chuyen_lai = serializers.BooleanField(required=False)
     purchase_staff_id = serializers.IntegerField(required=False,
                                                  allow_null=True)
+
+    def validate_items(self, value):
+        if not value:
+            raise serializers.ValidationError("At least one item is required.")
+        return value
 
 
 class TransferItemInputSerializer(serializers.Serializer):
@@ -1112,22 +1174,83 @@ class TransferCreateSerializer(serializers.Serializer):
         return attrs
 
 
+class TransferUpdateSerializer(serializers.Serializer):
+    """PATCH /admin/transfers/<id>/ — every field optional.
+
+    When ``items`` is sent it replaces all lines; stock is adjusted
+    by the delta on both warehouses (see
+    AdminTransferDetailView.patch). ``status_code`` CANCELLED
+    reverses the stock move, leaving CANCELLED re-applies it.
+    """
+
+    status_code = serializers.CharField(max_length=30, required=False)
+    note = serializers.CharField(required=False, allow_blank=True,
+                                 allow_null=True)
+    items = TransferItemInputSerializer(many=True, required=False)
+    source_warehouse_id = serializers.IntegerField(required=False,
+                                                   allow_null=True)
+    destination_warehouse_id = serializers.IntegerField(required=False,
+                                                        allow_null=True)
+    transfer_date = serializers.DateTimeField(required=False)
+    received_staff_id = serializers.IntegerField(required=False,
+                                                 allow_null=True)
+    transfer_staff_id = serializers.IntegerField(required=False,
+                                                 allow_null=True)
+
+    def validate_items(self, value):
+        if not value:
+            raise serializers.ValidationError("At least one item is required.")
+        return value
+
+
 class TransferSerializer(serializers.ModelSerializer):
     status_code = serializers.CharField(source="transfer_status.code",
                                         read_only=True)
     reason_code = serializers.CharField(source="transfer_reason.code",
                                         read_only=True, default=None)
+    # Chia hàng is per person: source/destination staff are the
+    # managers of the two warehouses.
+    source_staff_id = serializers.IntegerField(
+        source="source_warehouse.manager_staff_id", read_only=True,
+        default=None)
+    source_staff_name = serializers.CharField(
+        source="source_warehouse.manager_staff.full_name", read_only=True,
+        default=None)
+    destination_staff_id = serializers.IntegerField(
+        source="destination_warehouse.manager_staff_id", read_only=True,
+        default=None)
+    destination_staff_name = serializers.CharField(
+        source="destination_warehouse.manager_staff.full_name",
+        read_only=True, default=None)
+    transfer_staff_name = serializers.CharField(
+        source="transfer_staff.full_name", read_only=True, default=None)
+    received_staff_name = serializers.CharField(
+        source="received_staff.full_name", read_only=True, default=None)
+    total_quantity = serializers.SerializerMethodField()
     items = serializers.SerializerMethodField()
+
+    def _live_items(self, obj):
+        return [item for item in obj.items.all()
+                if item.deleted_at is None]
+
+    @extend_schema_field(serializers.CharField())
+    def get_total_quantity(self, obj):
+        total = sum((Decimal(item.quantity)
+                     for item in self._live_items(obj)), Decimal("0"))
+        return str(total)
 
     class Meta:
         model = Transfer
         fields = ["id", "transfer_no", "source_warehouse_id",
-                  "destination_warehouse_id", "transfer_staff_id",
-                  "received_staff_id", "reason_code", "status_code",
+                  "destination_warehouse_id", "source_staff_id",
+                  "source_staff_name", "destination_staff_id",
+                  "destination_staff_name", "transfer_staff_id",
+                  "transfer_staff_name", "received_staff_id",
+                  "received_staff_name", "reason_code", "status_code",
                   "inventory_transaction_id",
                   "source_warehouse_snapshot",
                   "destination_warehouse_snapshot", "transfer_date",
-                  "note", "created_at", "items"]
+                  "total_quantity", "note", "created_at", "items"]
 
     @extend_schema_field(serializers.ListField(
         child=serializers.DictField()))
@@ -1138,7 +1261,7 @@ class TransferSerializer(serializers.ModelSerializer):
             "sku_snapshot": item.sku_snapshot,
             "product_name_snapshot": item.product_name_snapshot,
             "quantity": str(item.quantity),
-        } for item in obj.items.all()]
+        } for item in self._live_items(obj)]
 
 
 class MoneyBagTransactionSerializer(serializers.ModelSerializer):
