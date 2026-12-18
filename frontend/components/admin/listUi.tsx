@@ -359,5 +359,9 @@ export function Pager({ list }: { list: ServerList }) {
 
 export const tableWrapCls =
   "overflow-x-auto rounded-3xl border border-emerald-400/15 bg-[#0b1f13]";
-export const thCls = "px-4 py-3.5 font-semibold whitespace-nowrap";
-export const tdCls = "px-4 py-3.5 align-top";
+export const thCls = "px-4 py-3 text-left font-semibold whitespace-nowrap";
+export const numThCls = `${thCls} text-right tabular-nums`;
+export const centerThCls = `${thCls} text-center`;
+export const tdCls = "px-4 py-3 text-left align-top";
+export const numTdCls = `${tdCls} text-right tabular-nums`;
+export const centerTdCls = `${tdCls} text-center`;

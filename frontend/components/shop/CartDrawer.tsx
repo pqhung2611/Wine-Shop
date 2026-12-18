@@ -259,7 +259,7 @@ export default function CartDrawer({
                 <span className="text-emerald-100/70">Tạm tính</span>
                 <span className="text-xl font-bold text-orange-300">{formatVND(total)}</span>
               </div>
-              <p className="mt-1 text-right text-xs text-emerald-100/45">
+              <p className="mt-1 text-right tabular-nums text-xs text-emerald-100/45">
                 Free ship hỏa tốc bán kính 3km từ
                 vòng xoay Tam Hiệp; ngoài khu vực, phí giao sẽ được xác nhận khi gọi lại.
               </p>

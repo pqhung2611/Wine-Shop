@@ -6,7 +6,7 @@
  * q/status/date_from/date_to/staff/product/sort on the API.
  */
 
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { CircleAlert, LoaderCircle, PackagePlus, Plus, Trash2 } from "lucide-react";
 import { apiFetch, formatDate, formatVND, toNumber } from "@/lib/api";
 import { pick, textOf, type Row, type StaffMember } from "@/lib/adminOps";
@@ -24,6 +24,7 @@ import {
 import { FilterBar, Pager, tableWrapCls, tdCls, thCls, useServerList } from "./listUi";
 import TransferTab from "./TransferTab";
 import VariantPicker from "./VariantPicker";
+import { fetchCurrentBatch } from "@/lib/batch";
 
 const PURCHASE_STATUS = [
   { value: "DRAFT", label: "Nháp" },
@@ -79,6 +80,18 @@ export function PurchasesSection({
   const [msg, setMsg] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  // Đợt nhập = đợt bán hiện tại: tự load đợt lớn nhất, vẫn sửa được.
+  useEffect(() => {
+    let cancelled = false;
+    fetchCurrentBatch()
+      .then((code) => {
+        if (!cancelled && code) setBatch((b) => b || code);
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [refreshNonce]);
 
   const submit = async (e: FormEvent) => {
     e.preventDefault();
@@ -133,7 +146,6 @@ export function PurchasesSection({
       });
       setMsg("Đã ghi nhận phiếu nhập hàng. Lịch sử và tồn kho đã được làm mới.");
       setRows([{ variantId: "", label: "", quantity: "1", unitCost: "" }]);
-      setBatch("");
       setDiscount("");
       list.reload();
       onPurchased();
@@ -192,11 +204,11 @@ export function PurchasesSection({
               )}
             </label>
             <label className={labelCls}>
-              Đợt nhập / batch
+              Đợt (tự load đợt hiện tại, sửa được)
               <input
                 value={batch}
                 onChange={(e) => setBatch(e.target.value)}
-                placeholder="VD: Đợt 12/2026"
+                placeholder="Đợt hiện tại"
                 className={`${inputCls} mt-1.5`}
               />
             </label>
@@ -353,8 +365,8 @@ export function PurchasesSection({
                   <th className={thCls}>Phiếu / Ngày</th>
                   <th className={thCls}>Nhà cung cấp · Kho · Đợt</th>
                   <th className={thCls}>Chi tiết</th>
-                  <th className={thCls}>Trạng thái</th>
-                  <th className={`${thCls} text-right`}>Tổng tiền</th>
+                  <th className={`${thCls} text-center`}>Trạng thái</th>
+                  <th className={`${thCls} text-right tabular-nums`}>Tổng tiền</th>
                 </tr>
               </thead>
               <tbody>
@@ -380,7 +392,7 @@ export function PurchasesSection({
                     <td className={`${tdCls} max-w-80 text-emerald-100/75`}>
                       <span className="line-clamp-2">{itemsSummary(r)}</span>
                     </td>
-                    <td className={tdCls}>
+                    <td className={`${tdCls} text-center`}>
                       <span className="inline-flex rounded-full bg-emerald-400/15 px-2.5 py-1 text-xs font-bold whitespace-nowrap text-emerald-300">
                         {statusLabel(PURCHASE_STATUS, r)}
                       </span>
@@ -390,7 +402,7 @@ export function PurchasesSection({
                         </span>
                       )}
                     </td>
-                    <td className={`${tdCls} text-right font-bold whitespace-nowrap text-orange-200`}>
+                    <td className={`${tdCls} text-right tabular-nums font-bold whitespace-nowrap text-orange-200`}>
                       {formatVND(pick(r, ["total_amount", "total"]) ?? 0)}
                     </td>
                   </tr>
@@ -459,7 +471,7 @@ export function TransfersSection({
                   <th className={thCls}>Phiếu / Ngày</th>
                   <th className={thCls}>Từ kho → Sang kho</th>
                   <th className={thCls}>Chi tiết</th>
-                  <th className={thCls}>Trạng thái</th>
+                  <th className={`${thCls} text-center`}>Trạng thái</th>
                   <th className={thCls}>Ghi chú</th>
                 </tr>
               </thead>
@@ -482,7 +494,7 @@ export function TransfersSection({
                     <td className={`${tdCls} max-w-80 text-emerald-100/75`}>
                       <span className="line-clamp-2">{itemsSummary(r)}</span>
                     </td>
-                    <td className={tdCls}>
+                    <td className={`${tdCls} text-center`}>
                       <span className="inline-flex rounded-full bg-emerald-400/15 px-2.5 py-1 text-xs font-bold whitespace-nowrap text-emerald-300">
                         {statusLabel(TRANSFER_STATUS, r)}
                       </span>

@@ -16,7 +16,7 @@
  */
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Check, LoaderCircle, Plus, Trash2, X } from "lucide-react";
+import { Check, LoaderCircle, Plus, Printer, Trash2, X } from "lucide-react";
 import {
   apiFetch,
   asList,
@@ -50,6 +50,7 @@ import {
 } from "./adminUi";
 import { FilterBar, Pager, tableWrapCls, tdCls, thCls, useServerList } from "./listUi";
 import VariantPicker from "./VariantPicker";
+import { fetchCurrentBatch } from "@/lib/batch";
 
 export const ORDER_FLOW = [
   { value: "NEW", label: "Mới" },
@@ -366,8 +367,8 @@ function OrderForm({
       sum + (parseAmount(i.quantity) ?? 0) * (parseAmount(i.unitPrice) ?? 0),
     0,
   );
-  const total =
-    subtotal + (parseAmount(draft.shippingFee) ?? 0) - (parseAmount(draft.discount) ?? 0);
+  const productTotal = subtotal - (parseAmount(draft.discount) ?? 0);
+  const total = productTotal + (parseAmount(draft.shippingFee) ?? 0);
 
   return (
     <div>
@@ -396,7 +397,7 @@ function OrderForm({
           <input
             value={draft.batchCode}
             onChange={(e) => set({ batchCode: e.target.value })}
-            placeholder="VD: DOT-01"
+            placeholder="Đợt hiện tại (sửa được)"
             list="order-batch-options"
             className={`${inputCls} mt-1.5`}
           />
@@ -506,7 +507,7 @@ function OrderForm({
         <Plus className="size-4" aria-hidden /> Thêm sản phẩm
       </button>
 
-      <div className="mt-5 grid gap-3 sm:grid-cols-3">
+      <div className="mt-5 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
         <label className={labelCls}>
           Phí ship (VNĐ)
           <input
@@ -528,12 +529,21 @@ function OrderForm({
           />
         </label>
         <div className={labelCls}>
-          Tổng tiền (tạm tính)
+          Tổng tiền hàng
+          <p className="mt-1.5 flex h-11 items-center rounded-xl border border-emerald-400/25 bg-black/25 px-3.5 text-base font-black text-emerald-50">
+            {formatVND(productTotal)}
+          </p>
+          <span className="mt-1 block text-xs font-normal text-emerald-100/50">
+            Đã trừ giảm giá, chưa gồm ship
+          </span>
+        </div>
+        <div className={labelCls}>
+          Tổng đơn (gồm ship)
           <p className="mt-1.5 flex h-11 items-center rounded-xl border border-orange-500/40 bg-orange-500/10 px-3.5 text-base font-black text-orange-200">
             {formatVND(total)}
           </p>
           <span className="mt-1 block text-xs font-normal text-emerald-100/50">
-            Tiền hàng {formatVND(subtotal)} + ship − giảm giá
+            Tiền hàng + phí ship khách trả
           </span>
         </div>
       </div>
@@ -569,6 +579,7 @@ export default function OrdersSection({
     querySeed,
   });
   const [batches, setBatches] = useState<{ code: string; count: number }[]>([]);
+  const [currentBatch, setCurrentBatch] = useState("");
   const [msg, setMsg] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -602,6 +613,13 @@ export default function OrdersSection({
 
   useEffect(() => {
     let cancelled = false;
+    fetchCurrentBatch()
+      .then((code) => {
+        if (cancelled || !code) return;
+        setCurrentBatch(code);
+        setCreateDraft((d) => (d.batchCode ? d : { ...d, batchCode: code }));
+      })
+      .catch(() => undefined);
     fetchBatches()
       .then((options) => {
         if (!cancelled) setBatches(options);
@@ -692,7 +710,7 @@ export default function OrdersSection({
         }),
       );
       setCreating(false);
-      setCreateDraft(emptyDraft());
+      setCreateDraft({ ...emptyDraft(), batchCode: currentBatch });
       setMsg(
         `Đã tạo đơn offline ${textOf(
           created && typeof created === "object"
@@ -815,6 +833,69 @@ export default function OrdersSection({
     }
   };
 
+
+  const printInvoice = async () => {
+    if (!detail) return;
+    const win = window.open("", "_blank", "width=820,height=1000");
+    if (!win) return setError("Trình duyệt chặn cửa sổ in hóa đơn.");
+    win.document.write("<p>Đang tải hóa đơn…</p>");
+    try {
+      const inv = unwrapEnvelope<Row>(
+        await apiFetch<unknown>(`/admin/orders/${detail.id}/invoice/`),
+      );
+      const esc = (v: unknown) =>
+        textOf(v).replace(/&/g, "&amp;").replace(/</g, "&lt;");
+      const shop = (inv.shop ?? {}) as Row;
+      const customer = (inv.customer ?? {}) as Row;
+      const items = Array.isArray(inv.items) ? (inv.items as Row[]) : [];
+      const rows = items
+        .map(
+          (i, idx) =>
+            `<tr><td>${idx + 1}</td><td>${esc(i.product_name)}</td>` +
+            `<td class="r">${esc(i.quantity)}</td>` +
+            `<td class="r">${formatVND(i.unit_price ?? 0)}</td>` +
+            `<td class="r">${formatVND(i.subtotal ?? 0)}</td></tr>`,
+        )
+        .join("");
+      win.document.open();
+      win.document.write(`<!doctype html><html lang="vi"><head>
+        <meta charset="utf-8"><title>Hóa đơn ${esc(inv.order_no)}</title>
+        <style>body{font-family:Arial,sans-serif;color:#111;margin:32px}
+        h1{margin:0;font-size:26px}.muted{color:#555}table{width:100%;
+        border-collapse:collapse;margin-top:18px}th,td{border:1px solid #ccc;
+        padding:8px;text-align:left}.r{text-align:right}
+        .totals{margin-left:auto;width:320px}.totals td{border:none}
+        .grand{font-size:18px;font-weight:800}@media print{button{display:none}}
+        </style></head><body>
+        <h1>${esc(shop.name)}</h1>
+        <p class="muted">${esc(shop.slogan)}<br>
+        ${(Array.isArray(shop.stores) ? shop.stores : []).map(esc).join("<br>")}<br>
+        ĐT: ${(Array.isArray(shop.phones) ? shop.phones : []).map(esc).join(" · ")}</p>
+        <h2>HÓA ĐƠN BÁN HÀNG ${esc(inv.order_no)}</h2>
+        <p>Ngày: ${esc(formatDate(inv.order_date))}${inv.batch_code ? ` · Đợt ${esc(inv.batch_code)}` : ""}<br>
+        Khách hàng: <b>${esc(customer.name)}</b> · ${esc(customer.phone)}<br>
+        Địa chỉ: ${esc(customer.address)}</p>
+        <table><thead><tr><th>#</th><th>Sản phẩm</th><th class="r">SL</th>
+        <th class="r">Đơn giá</th><th class="r">Thành tiền</th></tr></thead>
+        <tbody>${rows}</tbody></table>
+        <table class="totals">
+        <tr><td>Tổng tiền hàng</td><td class="r">${formatVND(inv.product_total ?? 0)}</td></tr>
+        <tr><td>Phí ship</td><td class="r">${formatVND(inv.shipping_fee ?? 0)}</td></tr>
+        <tr class="grand"><td>Tổng đơn</td><td class="r">${formatVND(inv.order_total ?? 0)}</td></tr>
+        </table>
+        <p class="muted">Cảm ơn quý khách. Sản phẩm dành cho người từ 18 tuổi.
+        Đã uống rượu bia — không lái xe.</p>
+        <button onclick="window.print()">In / Lưu PDF</button>
+        <script>window.onload=()=>setTimeout(()=>window.print(),300)</script>
+        </body></html>`);
+      win.document.close();
+    } catch (err) {
+      win.close();
+      if (is401(err)) return onUnauthorized();
+      setError(errorText(err, "Xuất hóa đơn thất bại."));
+    }
+  };
+
   const patchExtra = (partial: Record<string, string>) =>
     list.patch({ extra: { ...list.filters.extra, ...partial } });
 
@@ -833,6 +914,9 @@ export default function OrdersSection({
         <button
           type="button"
           onClick={() => {
+            setCreateDraft((d) =>
+              d.batchCode ? d : { ...d, batchCode: currentBatch },
+            );
             setCreating(true);
             setMsg(null);
             setError(null);
@@ -905,7 +989,7 @@ export default function OrdersSection({
           <EmptyRow label="Không có đơn hàng nào khớp bộ lọc." />
         ) : (
           <div className={tableWrapCls}>
-            <table className="w-full min-w-[1080px] text-left text-sm">
+            <table className="w-full min-w-[1240px] text-left text-sm">
               <thead>
                 <tr className="border-b border-emerald-400/15 text-xs tracking-widest text-orange-400 uppercase">
                   <th className={thCls}>Đơn / Ngày</th>
@@ -913,9 +997,11 @@ export default function OrdersSection({
                   <th className={thCls}>Sản phẩm</th>
                   <th className={thCls}>Đợt</th>
                   <th className={thCls}>Nguồn</th>
-                  <th className={`${thCls} text-right`}>Tổng tiền</th>
-                  <th className={thCls}>Trạng thái</th>
-                  <th className={`${thCls} text-right`}>Thao tác</th>
+                  <th className={`${thCls} text-right tabular-nums`}>Tổng tiền hàng</th>
+                  <th className={`${thCls} text-right tabular-nums`}>Phí ship</th>
+                  <th className={`${thCls} text-right tabular-nums`}>Tổng đơn</th>
+                  <th className={`${thCls} text-center`}>Trạng thái</th>
+                  <th className={`${thCls} text-right tabular-nums`}>Thao tác</th>
                 </tr>
               </thead>
               <tbody>
@@ -951,12 +1037,18 @@ export default function OrdersSection({
                       <td className={`${tdCls} whitespace-nowrap text-emerald-100/75`}>
                         {sourceLabel(o)}
                       </td>
+                      <td className={`${tdCls} text-right tabular-nums whitespace-nowrap text-emerald-50`}>
+                        {formatVND(pick(o, ["product_total"]) ?? 0)}
+                      </td>
+                      <td className={`${tdCls} text-right tabular-nums whitespace-nowrap text-emerald-100/75`}>
+                        {formatVND(pick(o, ["shipping_fee"]) ?? 0)}
+                      </td>
                       <td
-                        className={`${tdCls} text-right font-bold whitespace-nowrap text-orange-200`}
+                        className={`${tdCls} text-right tabular-nums font-bold whitespace-nowrap text-orange-200`}
                       >
                         {formatVND(orderTotal(o))}
                       </td>
-                      <td className={tdCls}>
+                      <td className={`${tdCls} text-center`}>
                         <span
                           className={`inline-flex rounded-full px-2.5 py-1 text-xs font-bold whitespace-nowrap ${
                             STATUS_PILL[code] ?? "bg-white/10 text-emerald-100/70"
@@ -1178,6 +1270,13 @@ export default function OrdersSection({
             </div>
 
             <div className="mt-6 flex flex-wrap justify-end gap-3">
+              <button
+                type="button"
+                onClick={() => void printInvoice()}
+                className={ghostBtnCls}
+              >
+                <Printer className="size-4" aria-hidden /> Xuất hóa đơn
+              </button>
               <button
                 type="button"
                 onClick={() => setDetail(null)}

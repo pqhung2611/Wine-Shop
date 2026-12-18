@@ -637,9 +637,9 @@ export default function AdminDashboardPage() {
                       <thead>
                         <tr className="border-b border-emerald-400/15 text-xs tracking-widest text-orange-400 uppercase">
                           <th className={thCls}>Sản phẩm</th>
-                          <th className={`${thCls} text-right`}>Số lượng bán</th>
-                          <th className={`${thCls} text-right`}>Số đơn</th>
-                          <th className={`${thCls} text-right`}>Doanh thu</th>
+                          <th className={`${thCls} text-right tabular-nums`}>Số lượng bán</th>
+                          <th className={`${thCls} text-right tabular-nums`}>Số đơn</th>
+                          <th className={`${thCls} text-right tabular-nums`}>Doanh thu</th>
                         </tr>
                       </thead>
                       <tbody>
@@ -651,13 +651,13 @@ export default function AdminDashboardPage() {
                             <td className={`${tdCls} text-emerald-50`}>
                               {textOf(pick(r, ["product_name", "sku"]))}
                             </td>
-                            <td className={`${tdCls} text-right font-bold text-orange-200`}>
+                            <td className={`${tdCls} text-right tabular-nums font-bold text-orange-200`}>
                               {toNumber(r.quantity_sold).toLocaleString("vi-VN")}
                             </td>
-                            <td className={`${tdCls} text-right text-emerald-100/75`}>
+                            <td className={`${tdCls} text-right tabular-nums text-emerald-100/75`}>
                               {toNumber(r.orders_count).toLocaleString("vi-VN")}
                             </td>
-                            <td className={`${tdCls} text-right whitespace-nowrap text-emerald-100/85`}>
+                            <td className={`${tdCls} text-right tabular-nums whitespace-nowrap text-emerald-100/85`}>
                               {formatVND(r.revenue ?? 0)}
                             </td>
                           </tr>

@@ -57,7 +57,6 @@ export default function BatchSettlementTab({
 }) {
   const [batches, setBatches] = useState<{ code: string; count: number }[]>([]);
   const [batchCode, setBatchCode] = useState("");
-  const [purchaseBatchCode, setPurchaseBatchCode] = useState("");
   const [data, setData] = useState<Row | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -71,7 +70,7 @@ export default function BatchSettlementTab({
   const autoLoaded = useRef(false);
 
   const loadReport = useCallback(
-    async (batch: string, purchaseBatch: string) => {
+    async (batch: string) => {
       if (!batch.trim()) {
         setError("Vui lòng chọn hoặc nhập mã đợt (batch) để tính tiền.");
         return;
@@ -80,9 +79,6 @@ export default function BatchSettlementTab({
       setError(null);
       try {
         const params = new URLSearchParams({ batch_code: batch.trim() });
-        if (purchaseBatch.trim()) {
-          params.set("purchase_batch_code", purchaseBatch.trim());
-        }
         const report = asRow(
           unwrapEnvelope(
             await apiFetch<unknown>(`/admin/reports/batch-settlement/?${params}`),
@@ -111,7 +107,7 @@ export default function BatchSettlementTab({
         if (!autoLoaded.current && options.length > 0) {
           autoLoaded.current = true;
           setBatchCode(options[0].code);
-          void loadReport(options[0].code, "");
+          void loadReport(options[0].code);
         }
       })
       .catch((err: unknown) => {
@@ -172,7 +168,7 @@ export default function BatchSettlementTab({
       );
       setTransferAmount("");
       setTransferNote("");
-      await loadReport(shownBatch, purchaseBatchCode);
+      await loadReport(shownBatch);
     } catch (err) {
       if (is401(err)) return onUnauthorized();
       setError(errorText(err, "Ghi chuyển quỹ thất bại."));
@@ -183,18 +179,21 @@ export default function BatchSettlementTab({
 
   const cards = [
     {
-      label: "Doanh thu đợt",
+      label: "Doanh thu đợt (tiền hàng)",
       value: formatVND(totals.revenue ?? 0),
       hint: `${toNumber(totals.orders_count).toLocaleString("vi-VN")} đơn · ${toNumber(
         totals.delivered_orders_count,
       ).toLocaleString("vi-VN")} đơn đã giao/hoàn thành`,
     },
     {
+      label: "Phí ship (khách trả)",
+      value: formatVND(totals.shipping_total ?? 0),
+      hint: "Không tính vào doanh thu / tính tiền đợt",
+    },
+    {
       label: "Tiền nhập hàng",
       value: formatVND(totals.purchase_cost ?? 0),
-      hint: purchaseBatchCode.trim()
-        ? `Đợt nhập ${purchaseBatchCode.trim()}`
-        : "Theo đợt nhập gắn với đợt bán (nếu có)",
+      hint: "Đợt nhập luôn bằng đợt bán",
     },
     {
       label: "Lợi nhuận",
@@ -221,9 +220,9 @@ export default function BatchSettlementTab({
       </p>
 
       <div className={`${panelCls} mt-5`}>
-        <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-[1fr_1fr_auto] xl:items-end">
+        <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-[1fr_auto] xl:items-end">
           <label className={labelCls}>
-            Đợt bán (batch) *
+            Đợt (đợt nhập = đợt bán) *
             <span className="mt-1.5 grid gap-2 sm:grid-cols-2">
               <select
                 value={batches.some((b) => b.code === batchCode) ? batchCode : ""}
@@ -247,19 +246,10 @@ export default function BatchSettlementTab({
               />
             </span>
           </label>
-          <label className={labelCls}>
-            Đợt nhập hàng (tùy chọn)
-            <input
-              value={purchaseBatchCode}
-              onChange={(e) => setPurchaseBatchCode(e.target.value)}
-              placeholder="Để trống nếu dùng đợt nhập mặc định"
-              className={`${inputCls} mt-1.5`}
-            />
-          </label>
           <button
             type="button"
             disabled={loading}
-            onClick={() => void loadReport(batchCode, purchaseBatchCode)}
+            onClick={() => void loadReport(batchCode)}
             className={primaryBtnCls}
           >
             {loading && <LoaderCircle className="size-4 animate-spin" aria-hidden />}
@@ -283,7 +273,7 @@ export default function BatchSettlementTab({
         </div>
       ) : (
         <>
-          <div className="mt-5 grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+          <div className="mt-5 grid gap-4 sm:grid-cols-2 xl:grid-cols-5">
             {cards.map((c) => (
               <div
                 key={c.label}
@@ -302,8 +292,7 @@ export default function BatchSettlementTab({
 
           <h3 className="mt-8 text-lg font-bold text-orange-50">
             Tiền theo từng người — đợt {shownBatch}
-            {Boolean(data.purchase_batch_code) &&
-              ` · đợt nhập ${textOf(data.purchase_batch_code)}`}
+
           </h3>
           {staffRows.length === 0 ? (
             <div className="mt-4">
@@ -315,13 +304,13 @@ export default function BatchSettlementTab({
                 <thead>
                   <tr className="border-b border-emerald-400/15 text-xs tracking-widest text-orange-400 uppercase">
                     <th className={thCls}>Người</th>
-                    <th className={`${thCls} text-right`}>Tiền đang giữ</th>
-                    <th className={`${thCls} text-right`}>Đơn giữ tiền</th>
-                    <th className={`${thCls} text-right`}>Đơn đã giao</th>
-                    <th className={`${thCls} text-right`}>Tiền nhập đã chi</th>
-                    <th className={`${thCls} text-right`}>Đã chuyển quỹ</th>
-                    <th className={`${thCls} text-right`}>Chia lợi nhuận</th>
-                    <th className={`${thCls} text-right`}>Cần quyết toán</th>
+                    <th className={`${thCls} text-right tabular-nums`}>Tiền đang giữ</th>
+                    <th className={`${thCls} text-right tabular-nums`}>Đơn giữ tiền</th>
+                    <th className={`${thCls} text-right tabular-nums`}>Đơn đã giao</th>
+                    <th className={`${thCls} text-right tabular-nums`}>Tiền nhập đã chi</th>
+                    <th className={`${thCls} text-right tabular-nums`}>Đã chuyển quỹ</th>
+                    <th className={`${thCls} text-right tabular-nums`}>Chia lợi nhuận</th>
+                    <th className={`${thCls} text-right tabular-nums`}>Cần quyết toán</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -335,26 +324,26 @@ export default function BatchSettlementTab({
                         <td className={`${tdCls} font-semibold whitespace-nowrap text-emerald-50`}>
                           {textOf(pick(r, ["staff_name", "name"]))}
                         </td>
-                        <td className={`${tdCls} text-right font-bold whitespace-nowrap text-orange-200`}>
+                        <td className={`${tdCls} text-right tabular-nums font-bold whitespace-nowrap text-orange-200`}>
                           {formatVND(r.money_held ?? 0)}
                         </td>
-                        <td className={`${tdCls} text-right text-emerald-100/75`}>
+                        <td className={`${tdCls} text-right tabular-nums text-emerald-100/75`}>
                           {toNumber(r.cash_orders_count).toLocaleString("vi-VN")}
                         </td>
-                        <td className={`${tdCls} text-right text-emerald-100/75`}>
+                        <td className={`${tdCls} text-right tabular-nums text-emerald-100/75`}>
                           {toNumber(r.delivered_orders_count).toLocaleString("vi-VN")}
                         </td>
-                        <td className={`${tdCls} text-right whitespace-nowrap text-emerald-100/85`}>
+                        <td className={`${tdCls} text-right tabular-nums whitespace-nowrap text-emerald-100/85`}>
                           {formatVND(r.purchase_amount ?? 0)}
                         </td>
-                        <td className={`${tdCls} text-right whitespace-nowrap text-emerald-100/85`}>
+                        <td className={`${tdCls} text-right tabular-nums whitespace-nowrap text-emerald-100/85`}>
                           {formatVND(r.fund_transferred ?? 0)}
                         </td>
-                        <td className={`${tdCls} text-right whitespace-nowrap text-emerald-300`}>
+                        <td className={`${tdCls} text-right tabular-nums whitespace-nowrap text-emerald-300`}>
                           {formatVND(r.profit_share ?? 0)}
                         </td>
                         <td
-                          className={`${tdCls} text-right font-black whitespace-nowrap ${
+                          className={`${tdCls} text-right tabular-nums font-black whitespace-nowrap ${
                             due > 0
                               ? "text-orange-300"
                               : due < 0

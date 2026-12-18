@@ -153,12 +153,12 @@ export default function ReportsExtra({
             <thead>
               <tr className="border-b border-emerald-400/15 text-xs tracking-widest text-orange-400 uppercase">
                 <th className={thCls}>Nhân viên</th>
-                <th className={`${thCls} text-right`}>Đơn bán / Đã giao</th>
-                <th className={`${thCls} text-right`}>Tiền đang giữ</th>
-                <th className={`${thCls} text-right`}>Đã chuyển quỹ</th>
-                <th className={`${thCls} text-right`}>Tiền nhập hàng</th>
-                <th className={`${thCls} text-right`}>Doanh thu bán</th>
-                <th className={`${thCls} text-right`}>Lời gộp ước tính</th>
+                <th className={`${thCls} text-right tabular-nums`}>Đơn bán / Đã giao</th>
+                <th className={`${thCls} text-right tabular-nums`}>Tiền đang giữ</th>
+                <th className={`${thCls} text-right tabular-nums`}>Đã chuyển quỹ</th>
+                <th className={`${thCls} text-right tabular-nums`}>Tiền nhập hàng</th>
+                <th className={`${thCls} text-right tabular-nums`}>Doanh thu bán</th>
+                <th className={`${thCls} text-right tabular-nums`}>Lời gộp ước tính</th>
               </tr>
             </thead>
             <tbody>
@@ -167,26 +167,26 @@ export default function ReportsExtra({
                   <td className={`${tdCls} font-semibold text-emerald-50`}>
                     {textOf(pick(r, ["full_name", "name"]))}
                   </td>
-                  <td className={`${tdCls} text-right text-emerald-100/75`}>
+                  <td className={`${tdCls} text-right tabular-nums text-emerald-100/75`}>
                     {toNumber(r.orders_count).toLocaleString("vi-VN")} /{" "}
                     {toNumber(r.delivered_count).toLocaleString("vi-VN")}
                   </td>
-                  <td className={`${tdCls} text-right font-bold whitespace-nowrap text-orange-200`}>
+                  <td className={`${tdCls} text-right tabular-nums font-bold whitespace-nowrap text-orange-200`}>
                     {formatVND(r.cash_held ?? 0)}
                     <span className="block text-xs font-normal text-emerald-100/55">
                       {toNumber(r.cash_held_orders_count).toLocaleString("vi-VN")} đơn
                     </span>
                   </td>
-                  <td className={`${tdCls} text-right whitespace-nowrap text-emerald-100/80`}>
+                  <td className={`${tdCls} text-right tabular-nums whitespace-nowrap text-emerald-100/80`}>
                     {formatVND(r.cash_remitted ?? 0)}
                   </td>
-                  <td className={`${tdCls} text-right whitespace-nowrap text-emerald-100/80`}>
+                  <td className={`${tdCls} text-right tabular-nums whitespace-nowrap text-emerald-100/80`}>
                     {formatVND(r.purchases_total ?? 0)}
                   </td>
-                  <td className={`${tdCls} text-right whitespace-nowrap text-emerald-100/80`}>
+                  <td className={`${tdCls} text-right tabular-nums whitespace-nowrap text-emerald-100/80`}>
                     {formatVND(r.sales_revenue ?? 0)}
                   </td>
-                  <td className={`${tdCls} text-right font-bold whitespace-nowrap text-emerald-300`}>
+                  <td className={`${tdCls} text-right tabular-nums font-bold whitespace-nowrap text-emerald-300`}>
                     {formatVND(r.estimated_gross_profit ?? 0)}
                   </td>
                 </tr>
@@ -222,8 +222,8 @@ export default function ReportsExtra({
                   <tr className="border-b border-emerald-400/15 text-xs tracking-widest text-orange-400 uppercase">
                     <th className={thCls}>Tháng</th>
                     <th className={thCls}>Sản phẩm</th>
-                    <th className={`${thCls} text-right`}>Số lượng</th>
-                    <th className={`${thCls} text-right`}>Doanh thu</th>
+                    <th className={`${thCls} text-right tabular-nums`}>Số lượng</th>
+                    <th className={`${thCls} text-right tabular-nums`}>Doanh thu</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -235,10 +235,10 @@ export default function ReportsExtra({
                       <td className={`${tdCls} text-emerald-50`}>
                         {textOf(pick(r, ["product_name", "sku"]))}
                       </td>
-                      <td className={`${tdCls} text-right font-bold text-orange-200`}>
+                      <td className={`${tdCls} text-right tabular-nums font-bold text-orange-200`}>
                         {toNumber(r.quantity_sold).toLocaleString("vi-VN")}
                       </td>
-                      <td className={`${tdCls} text-right whitespace-nowrap text-emerald-100/80`}>
+                      <td className={`${tdCls} text-right tabular-nums whitespace-nowrap text-emerald-100/80`}>
                         {formatVND(r.revenue ?? 0)}
                       </td>
                     </tr>
@@ -261,26 +261,26 @@ export default function ReportsExtra({
                 <thead>
                   <tr className="border-b border-emerald-400/15 text-xs tracking-widest text-orange-400 uppercase">
                     <th className={thCls}>Năm</th>
-                    <th className={`${thCls} text-right`}>Đơn</th>
-                    <th className={`${thCls} text-right`}>Doanh thu</th>
-                    <th className={`${thCls} text-right`}>Nhập hàng</th>
-                    <th className={`${thCls} text-right`}>Tiền lời</th>
+                    <th className={`${thCls} text-right tabular-nums`}>Đơn</th>
+                    <th className={`${thCls} text-right tabular-nums`}>Doanh thu</th>
+                    <th className={`${thCls} text-right tabular-nums`}>Nhập hàng</th>
+                    <th className={`${thCls} text-right tabular-nums`}>Tiền lời</th>
                   </tr>
                 </thead>
                 <tbody>
                   {data.yearRows.map((r) => (
                     <tr key={textOf(r.year)} className="border-b border-white/5 last:border-0">
                       <td className={`${tdCls} font-semibold text-emerald-50`}>{textOf(r.year)}</td>
-                      <td className={`${tdCls} text-right text-emerald-100/75`}>
+                      <td className={`${tdCls} text-right tabular-nums text-emerald-100/75`}>
                         {toNumber(r.orders_count).toLocaleString("vi-VN")}
                       </td>
-                      <td className={`${tdCls} text-right whitespace-nowrap text-emerald-100/80`}>
+                      <td className={`${tdCls} text-right tabular-nums whitespace-nowrap text-emerald-100/80`}>
                         {formatVND(r.revenue ?? 0)}
                       </td>
-                      <td className={`${tdCls} text-right whitespace-nowrap text-emerald-100/80`}>
+                      <td className={`${tdCls} text-right tabular-nums whitespace-nowrap text-emerald-100/80`}>
                         {formatVND(r.purchases_total ?? 0)}
                       </td>
-                      <td className={`${tdCls} text-right font-bold whitespace-nowrap text-emerald-300`}>
+                      <td className={`${tdCls} text-right tabular-nums font-bold whitespace-nowrap text-emerald-300`}>
                         {formatVND(r.profit ?? 0)}
                       </td>
                     </tr>

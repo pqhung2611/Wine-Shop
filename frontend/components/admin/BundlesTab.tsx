@@ -633,11 +633,11 @@ export default function BundlesTab({
               <thead>
                 <tr className="border-b border-emerald-400/15 text-xs tracking-widest text-orange-400 uppercase">
                   <th className={thCls}>Bundle</th>
-                  <th className={thCls}>Loại</th>
+                  <th className={`${thCls} text-center`}>Loại</th>
                   <th className={thCls}>Thành phần</th>
-                  <th className={`${thCls} text-right`}>Giá</th>
-                  <th className={thCls}>Hiển thị</th>
-                  <th className={`${thCls} text-right`}>Thao tác</th>
+                  <th className={`${thCls} text-right tabular-nums`}>Giá</th>
+                  <th className={`${thCls} text-center`}>Hiển thị</th>
+                  <th className={`${thCls} text-right tabular-nums`}>Thao tác</th>
                 </tr>
               </thead>
               <tbody>
@@ -672,7 +672,7 @@ export default function BundlesTab({
                           </div>
                         </div>
                       </td>
-                      <td className={tdCls}>
+                      <td className={`${tdCls} text-center`}>
                         <span className="inline-flex rounded-full bg-orange-500/15 px-2.5 py-1 text-xs font-bold text-orange-300">
                           {categoryOf(row) === "combo" ? "Combo" : "Gift Box"}
                         </span>
@@ -680,11 +680,11 @@ export default function BundlesTab({
                       <td className={`${tdCls} max-w-72 text-emerald-100/75`}>
                         {componentSummary(row)}
                       </td>
-                      <td className={`${tdCls} text-right font-bold whitespace-nowrap text-orange-200`}>
+                      <td className={`${tdCls} text-right tabular-nums font-bold whitespace-nowrap text-orange-200`}>
                         {formatVND(priceOf(row))}
                       </td>
-                      <td className={tdCls}>
-                        <div className="flex items-center gap-2">
+                      <td className={`${tdCls} text-center`}>
+                        <div className="flex items-center justify-center gap-2">
                           <button
                             type="button"
                             role="switch"

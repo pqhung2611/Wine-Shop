@@ -561,11 +561,11 @@ export default function MasterdataTab({ onUnauthorized }: { onUnauthorized: () =
               <thead>
                 <tr className="border-b border-emerald-400/15 text-xs tracking-widest text-orange-400 uppercase">
                   {tableFields.map((f) => (
-                    <th key={f.key} className="px-5 py-4 font-semibold">
+                    <th key={f.key} className="px-4 py-3 text-left font-semibold">
                       {f.label}
                     </th>
                   ))}
-                  <th className="px-5 py-4 text-right font-semibold">Thao tác</th>
+                  <th className="px-4 py-3 text-right tabular-nums font-semibold">Thao tác</th>
                 </tr>
               </thead>
               <tbody>
@@ -579,7 +579,7 @@ export default function MasterdataTab({ onUnauthorized }: { onUnauthorized: () =
                       {tableFields.map((f) => (
                         <td
                           key={f.key}
-                          className={`px-5 py-4 ${
+                          className={`px-4 py-3 ${/price|amount|quantity|sort|order|count|total/.test(f.key) ? "text-right tabular-nums" : "text-left"} ${
                             f.key === "name" ||
                             f.key === "warehouse_name" ||
                             f.key === "supplier_name"
@@ -590,7 +590,7 @@ export default function MasterdataTab({ onUnauthorized }: { onUnauthorized: () =
                           {cellValue(row, f, depth)}
                         </td>
                       ))}
-                      <td className="px-5 py-4">
+                      <td className="px-4 py-3 text-right tabular-nums">
                         <div className="flex flex-wrap justify-end gap-2">
                           <button
                             type="button"

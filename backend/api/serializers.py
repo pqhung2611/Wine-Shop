@@ -768,8 +768,22 @@ class PurchaseItemInputSerializer(serializers.Serializer):
 
 
 class PurchaseCreateSerializer(serializers.Serializer):
-    supplier_id = serializers.IntegerField()
-    warehouse_id = serializers.IntegerField()
+    # The admin UI sends a free-text supplier_name (optional) and may
+    # omit warehouse_id; ids stay supported for API clients.
+    supplier_id = serializers.IntegerField(required=False, allow_null=True)
+    supplier_name = serializers.CharField(max_length=255, required=False,
+                                          allow_blank=True)
+    warehouse_id = serializers.IntegerField(required=False, allow_null=True)
+    warehouse_name = serializers.CharField(max_length=255, required=False,
+                                           allow_blank=True)
+    discount_amount = serializers.DecimalField(
+        max_digits=14, decimal_places=2, required=False, min_value=0)
+    imported_by_id = serializers.IntegerField(required=False,
+                                              allow_null=True)
+    imported_by_name = serializers.CharField(max_length=255, required=False,
+                                             allow_blank=True)
+    purchase_batch = serializers.CharField(max_length=50, required=False,
+                                           allow_blank=True)
     items = PurchaseItemInputSerializer(many=True)
     status_code = serializers.CharField(max_length=30, required=False)
     batch_code = serializers.CharField(max_length=50, required=False,
@@ -1049,7 +1063,20 @@ class TransferCreateSerializer(serializers.Serializer):
                                                allow_null=True)
     destination_staff_id = serializers.IntegerField(required=False,
                                                     allow_null=True)
-    items = TransferItemInputSerializer(many=True)
+    items = TransferItemInputSerializer(many=True, required=False)
+    # Admin UI single-line form aliases.
+    from_warehouse_id = serializers.IntegerField(required=False,
+                                                 allow_null=True)
+    to_warehouse_id = serializers.IntegerField(required=False,
+                                               allow_null=True)
+    from_staff_name = serializers.CharField(required=False, allow_blank=True)
+    to_staff_name = serializers.CharField(required=False, allow_blank=True)
+    product_variant_id = serializers.IntegerField(required=False,
+                                                  allow_null=True)
+    variant_id = serializers.IntegerField(required=False, allow_null=True)
+    quantity = serializers.DecimalField(max_digits=12, decimal_places=2,
+                                        required=False,
+                                        min_value=Decimal("0.01"))
     reason_code = serializers.CharField(max_length=30, required=False)
     transfer_reason_id = serializers.IntegerField(required=False)
     received_staff_id = serializers.IntegerField(required=False,
@@ -1058,6 +1085,12 @@ class TransferCreateSerializer(serializers.Serializer):
     note = serializers.CharField(required=False, allow_blank=True)
 
     def validate(self, attrs):
+        attrs["source_warehouse_id"] = (
+            attrs.get("source_warehouse_id")
+            or attrs.get("from_warehouse_id"))
+        attrs["destination_warehouse_id"] = (
+            attrs.get("destination_warehouse_id")
+            or attrs.get("to_warehouse_id"))
         if (attrs.get("source_warehouse_id")
                 and attrs.get("source_warehouse_id")
                 == attrs.get("destination_warehouse_id")):
@@ -1065,8 +1098,17 @@ class TransferCreateSerializer(serializers.Serializer):
                 {"destination_warehouse_id":
                  "Source and destination warehouses must differ."})
         if not attrs.get("items"):
-            raise serializers.ValidationError(
-                {"items": "At least one item is required."})
+            variant_id = (attrs.get("product_variant_id")
+                          or attrs.get("variant_id"))
+            if variant_id and attrs.get("quantity"):
+                attrs["items"] = [{
+                    "product_variant_id": variant_id,
+                    "quantity": attrs["quantity"],
+                    "resolved_variant_id": variant_id,
+                }]
+            else:
+                raise serializers.ValidationError(
+                    {"items": "At least one item is required."})
         return attrs
 
 

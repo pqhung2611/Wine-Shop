@@ -329,8 +329,8 @@ export default function OverviewTab({
                 <th className={thCls}>Mã đơn</th>
                 <th className={thCls}>Khách hàng</th>
                 <th className={thCls}>Ngày đặt</th>
-                <th className={thCls}>Trạng thái</th>
-                <th className={`${thCls} text-right`}>Tổng tiền</th>
+                <th className={`${thCls} text-center`}>Trạng thái</th>
+                <th className={`${thCls} text-right tabular-nums`}>Tổng tiền</th>
               </tr>
             </thead>
             <tbody>
@@ -345,12 +345,12 @@ export default function OverviewTab({
                   <td className={`${tdCls} whitespace-nowrap text-emerald-100/75`}>
                     {formatDate(pick(o, ["order_date", "created_at"]))}
                   </td>
-                  <td className={tdCls}>
+                  <td className={`${tdCls} text-center`}>
                     <span className="inline-flex rounded-full bg-emerald-400/15 px-2.5 py-1 text-xs font-bold text-emerald-300">
                       {textOf(pick(o, ["status_name", "status_code", "status"]))}
                     </span>
                   </td>
-                  <td className={`${tdCls} text-right font-bold whitespace-nowrap text-orange-200`}>
+                  <td className={`${tdCls} text-right tabular-nums font-bold whitespace-nowrap text-orange-200`}>
                     {formatVND(pick(o, ["order_total", "total_amount", "total"]) ?? 0)}
                   </td>
                 </tr>

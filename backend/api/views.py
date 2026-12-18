@@ -949,7 +949,9 @@ class AdminOrderDetailView(APIView):
 
         try:
             with transaction.atomic():
-                order = (Order.objects.select_for_update()
+                # of=("self",): PostgreSQL rejects FOR UPDATE on the
+                # nullable side of select_related outer joins.
+                order = (Order.objects.select_for_update(of=("self",))
                          .select_related("order_status", "order_source",
                                          "delivery_staff")
                          .get(pk=pk, deleted_at__isnull=True))
@@ -1232,12 +1234,55 @@ class AdminPurchaseListCreateView(APIView):
         serializer = PurchaseCreateSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         data = serializer.validated_data
-        supplier = get_object_or_404(
-            Supplier, pk=data["supplier_id"], is_active=True,
-            deleted_at__isnull=True)
-        warehouse = get_object_or_404(
-            Warehouse, pk=data["warehouse_id"], is_active=True,
-            deleted_at__isnull=True)
+        # Resolve the exact payload the admin UI sends: optional
+        # free-text supplier_name, warehouse chosen per person,
+        # importer by id/name. Ids remain supported.
+        importer_id = (data.get("purchase_staff_id")
+                       or data.get("imported_by_id")
+                       or request.user.staff_id)
+        if not importer_id and (data.get("imported_by_name") or "").strip():
+            member = Staff.objects.filter(
+                full_name__iexact=data["imported_by_name"].strip(),
+                deleted_at__isnull=True).first()
+            importer_id = member.id if member else None
+        if data.get("supplier_id"):
+            supplier = get_object_or_404(
+                Supplier, pk=data["supplier_id"], is_active=True,
+                deleted_at__isnull=True)
+        else:
+            supplier_name = (data.get("supplier_name") or "").strip() \
+                or "Chưa rõ nhà cung cấp"
+            supplier = Supplier.objects.filter(
+                supplier_name__iexact=supplier_name,
+                deleted_at__isnull=True).first()
+            if supplier is None:
+                supplier = Supplier.objects.create(
+                    supplier_code=services.next_code(
+                        Supplier, "supplier_code", "SUP"),
+                    supplier_name=supplier_name,
+                    created_by=request.user, updated_by=request.user)
+        if data.get("warehouse_id"):
+            warehouse = get_object_or_404(
+                Warehouse, pk=data["warehouse_id"], is_active=True,
+                deleted_at__isnull=True)
+        else:
+            warehouse = None
+            wh_name = (data.get("warehouse_name") or "").strip()
+            if wh_name:
+                warehouse = Warehouse.objects.filter(
+                    Q(warehouse_name__iexact=wh_name)
+                    | Q(manager_staff__full_name__iexact=wh_name),
+                    is_active=True, deleted_at__isnull=True).first()
+            if warehouse is None and importer_id:
+                warehouse = services.staff_warehouse_map().get(importer_id)
+            if warehouse is None:
+                ordered = services.ordered_warehouses()
+                warehouse = ordered[0] if ordered else None
+            if warehouse is None:
+                return ApiResponse.error(
+                    message="Chưa có kho để nhập hàng.",
+                    errors={"warehouse_id": "Warehouse is required."},
+                    status_code=status.HTTP_400_BAD_REQUEST)
         variant_ids = [i["resolved_variant_id"] for i in data["items"]]
         variants = {v.id: v for v in ProductVariant.objects.filter(
             id__in=variant_ids, deleted_at__isnull=True)
@@ -1280,8 +1325,14 @@ class AdminPurchaseListCreateView(APIView):
                 total += subtotal
                 lines.append((variant, quantity, unit_cost, discount,
                               subtotal))
+            order_discount = services.money(data.get("discount_amount") or 0)
+            if order_discount > total:
+                return ApiResponse.error(
+                    message="Chiết khấu lớn hơn tổng tiền nhập.",
+                    errors={"discount_amount": "Discount exceeds total."},
+                    status_code=status.HTTP_400_BAD_REQUEST)
+            total -= order_discount
             now = timezone.now()
-            importer_id = data.get("purchase_staff_id") or request.user.staff_id
             if importer_id:
                 get_object_or_404(Staff, pk=importer_id,
                                   deleted_at__isnull=True)
@@ -1298,7 +1349,7 @@ class AdminPurchaseListCreateView(APIView):
                 received_date=data.get("received_date") or now,
                 total_amount=services.money(total),
                 batch_code=(data.get("batch_code") or data.get("batch")
-                            or None),
+                            or data.get("purchase_batch") or None),
                 cash_returned_at=now if cash_returned else None,
                 note=data.get("note") or None,
                 created_by=request.user, updated_by=request.user,
@@ -2114,9 +2165,8 @@ class AdminRevenueByYearReportView(APIView):
             _valid_orders().annotate(year=ExtractYear("order_date"))
             .values("year")
             .annotate(orders_count=Count("id"),
-                      product_total=Sum("product_total"),
                       shipping_fee=Sum("shipping_fee"),
-                      revenue=Sum("order_total"))
+                      revenue=Sum("product_total"))
             .order_by("year"))
         purchase_rows = {
             row["year"]: row["total"] or Decimal("0")
@@ -2134,7 +2184,7 @@ class AdminRevenueByYearReportView(APIView):
             result.append({
                 "year": year,
                 "orders_count": row.get("orders_count", 0),
-                "product_total": str(services.money(row.get("product_total"))),
+                "product_total": str(services.money(revenue)),
                 "shipping_fee": str(services.money(row.get("shipping_fee"))),
                 "revenue": str(services.money(revenue)),
                 "purchases_total": str(services.money(purchases_total)),
@@ -2231,10 +2281,10 @@ class AdminStaffMoneyReportView(APIView):
             cash_held = cash_orders.filter(
                 order_status__code="COMPLETED",
                 cash_remitted_at__isnull=True).aggregate(
-                total=Sum("order_total"))["total"]
+                total=Sum("product_total"))["total"]
             cash_remitted = cash_orders.filter(
                 cash_remitted_at__isnull=False).aggregate(
-                total=Sum("order_total"))["total"]
+                total=Sum("product_total"))["total"]
             staff_purchases = purchases.filter(purchase_staff=staff)
             # Gross profit estimate: sale revenue minus variant cost_price
             # (cost unknown/0 until purchase costs are maintained).
@@ -2326,16 +2376,17 @@ class AdminOverviewView(APIView):
 
         def revenue_block(qs):
             totals = qs.aggregate(count=Count("id"),
-                                  revenue=Sum("order_total"),
-                                  product_total=Sum("product_total"),
+                                  revenue=Sum("product_total"),
+                                  order_total=Sum("order_total"),
                                   shipping_fee=Sum("shipping_fee"))
             return {
                 "orders_count": totals["count"] or 0,
                 "revenue": str(services.money(totals["revenue"])),
-                "product_total": str(services.money(
-                    totals["product_total"])),
+                "product_total": str(services.money(totals["revenue"])),
                 "shipping_fee": str(services.money(
                     totals["shipping_fee"])),
+                "order_total": str(services.money(
+                    totals.get("order_total"))),
             }
 
         revenue = {

@@ -283,3 +283,18 @@
   .btn-primary, .btn-secondary, .btn-zalo { transition: none; }
   .btn-primary:hover, .btn-secondary:hover, .btn-zalo:hover { transform: none; }
 }
+
+/* UIUX layout standard (user 2026-12-18): text left; money/quantity/%
+   right + tabular-nums; IDs/phone left; dates left; badges/actions
+   center or far-right; th matches td; spacing multiples of 4/8px. */
+table { font-variant-numeric: tabular-nums; }
+th, td { padding-left: 1rem; padding-right: 1rem; }
+th { text-align: left; }
+td { text-align: left; }
+input[inputmode="numeric"], input[inputmode="decimal"] {
+  text-align: right; font-variant-numeric: tabular-nums;
+}
+label { text-align: left; }
+.prose, .max-w-prose { text-align: left; }
+
+body { font-variant-numeric: tabular-nums; }

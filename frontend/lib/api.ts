@@ -260,9 +260,9 @@ export function formatVND(value: unknown): string {
 export function formatDate(value: unknown): string {
   if (!value || typeof value !== "string") return "—";
   const d = new Date(value);
-  return Number.isNaN(d.getTime())
-    ? value
-    : d.toLocaleString("vi-VN", { dateStyle: "short", timeStyle: "short" });
+  if (Number.isNaN(d.getTime())) return value;
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${pad(d.getDate())}/${pad(d.getMonth() + 1)}/${d.getFullYear()} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 
 /** The shop's hero product: the plain Jagermeister bottle (not combo/gift/

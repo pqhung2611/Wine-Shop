@@ -106,7 +106,7 @@ function HistoryModal({
                   <tr className="border-b border-emerald-400/15 text-xs tracking-widest text-orange-400 uppercase">
                     <th className={thCls}>Ngày / Mã phiếu</th>
                     <th className={thCls}>Loại biến động</th>
-                    <th className={`${thCls} text-right`}>Thay đổi</th>
+                    <th className={`${thCls} text-right tabular-nums`}>Thay đổi</th>
                     <th className={thCls}>Tham chiếu / Ghi chú</th>
                   </tr>
                 </thead>
@@ -132,7 +132,7 @@ function HistoryModal({
                           {textOf(pick(r, ["type_name", "type_code", "movement_code"]))}
                         </td>
                         <td
-                          className={`${tdCls} text-right font-black whitespace-nowrap ${
+                          className={`${tdCls} text-right tabular-nums font-black whitespace-nowrap ${
                             delta > 0
                               ? "text-emerald-300"
                               : delta < 0
@@ -392,13 +392,13 @@ export default function InventorySection({
                 <tr className="border-b border-emerald-400/15 text-xs tracking-widest text-orange-400 uppercase">
                   <th className={thCls}>Sản phẩm</th>
                   {columns.map((col) => (
-                    <th key={col.id} className={`${thCls} text-right`}>
+                    <th key={col.id} className={`${thCls} text-right tabular-nums`}>
                       Kho {col.name}
                     </th>
                   ))}
-                  <th className={`${thCls} text-right`}>Tổng tồn</th>
-                  <th className={`${thCls} text-right`}>Chuẩn bị giao</th>
-                  <th className={`${thCls} text-right`}>Ngưỡng cảnh báo</th>
+                  <th className={`${thCls} text-right tabular-nums`}>Tổng tồn</th>
+                  <th className={`${thCls} text-right tabular-nums`}>Chuẩn bị giao</th>
+                  <th className={`${thCls} text-right tabular-nums`}>Ngưỡng cảnh báo</th>
                 </tr>
               </thead>
               <tbody>
@@ -446,7 +446,7 @@ export default function InventorySection({
                           return (
                             <td
                               key={col.id}
-                              className={`${tdCls} text-right text-emerald-100/35`}
+                              className={`${tdCls} text-right tabular-nums text-emerald-100/35`}
                             >
                               —
                             </td>
@@ -457,7 +457,7 @@ export default function InventorySection({
                         const cellLow =
                           cell.is_low_stock === true || (alert > 0 && qty <= alert);
                         return (
-                          <td key={col.id} className={`${tdCls} text-right`}>
+                          <td key={col.id} className={`${tdCls} text-right tabular-nums`}>
                             <button
                               type="button"
                               disabled={variantId === null}
@@ -495,7 +495,7 @@ export default function InventorySection({
                         );
                       })}
                       <td
-                        className={`${tdCls} text-right font-black ${
+                        className={`${tdCls} text-right tabular-nums font-black ${
                           total <= 0
                             ? "text-red-300"
                             : low
@@ -505,7 +505,7 @@ export default function InventorySection({
                       >
                         {total.toLocaleString("vi-VN")}
                       </td>
-                      <td className={`${tdCls} text-right`}>
+                      <td className={`${tdCls} text-right tabular-nums`}>
                         {preparing > 0 ? (
                           <>
                             <span className="font-bold text-sky-300">
@@ -521,7 +521,7 @@ export default function InventorySection({
                           <span className="text-emerald-100/40">0</span>
                         )}
                       </td>
-                      <td className={`${tdCls} text-right text-emerald-100/60`}>
+                      <td className={`${tdCls} text-right tabular-nums text-emerald-100/60`}>
                         {alert.toLocaleString("vi-VN")}
                       </td>
                     </tr>

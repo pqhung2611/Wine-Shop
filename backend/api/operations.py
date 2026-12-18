@@ -12,9 +12,9 @@ or sale price is exposed.
 
 Batch settlement follows the Excel 'Tính tiền mỗi đợt' sheet with web
 rules: only COMPLETED orders count toward revenue / money held /
-delivered counts; purchases use the same batch_code as sales unless
-?purchase_batch_code= overrides it (Excel's offset numbering is not
-assumed); profit share = max(revenue - purchase_cost, 0) / number of
+delivered counts; revenue and money held use product_total only —
+shipping_fee (khách tự trả) is reported separately and never counts
+as revenue; purchases always use the same batch_code as sales; profit share = max(revenue - purchase_cost, 0) / number of
 warehouse-holding partners (active staff linked to an active warehouse;
 the login-only admin staff record must not dilute the Excel chia-3);
 settlement_due per staff = money_held - purchase_amount
@@ -325,12 +325,27 @@ def batch_options():
     return numeric + text
 
 
+def current_batch_code():
+    """Largest numeric đợt across orders + purchases (Đợt nhập luôn
+    bằng Đợt bán hiện tại); "1" when nothing exists yet."""
+    codes = []
+    for model in (Order, Purchase):
+        codes += list(model.objects.filter(
+            deleted_at__isnull=True, batch_code__isnull=False)
+            .exclude(batch_code="")
+            .values_list("batch_code", flat=True).distinct())
+    numeric = [int(c) for c in codes if str(c).strip().isdigit()]
+    return str(max(numeric)) if numeric else "1"
+
+
 class AdminOrderBatchesView(APIView):
     serializer_class = BatchOptionSerializer
     permission_classes = [IsStaff]
 
     def get(self, request):
-        return paginate_rows(request, self, batch_options())
+        return paginate_rows(request, self, batch_options(),
+                             extra={"current_batch_code":
+                                    current_batch_code()})
 
 
 class AdminBatchSettlementView(APIView):
@@ -338,8 +353,8 @@ class AdminBatchSettlementView(APIView):
 
     def get(self, request):
         batch_code = querying.param(request, "batch_code", "batch")
-        purchase_batch_code = querying.param(
-            request, "purchase_batch_code", "purchase_batch") or batch_code
+        # Đợt nhập hàng luôn bằng Đợt bán hàng hiện tại.
+        purchase_batch_code = batch_code
         batches = batch_options()
         # Partners are the staff who hold a warehouse (Excel: 3 người).
         # A login-only admin Staff record has no warehouse and must not
@@ -373,7 +388,7 @@ class AdminBatchSettlementView(APIView):
                 deleted_at__isnull=True, is_active=True,
                 transaction_type="FUND_TRANSFER", batch_code=batch_code)
 
-        revenue = orders.aggregate(total=Sum("order_total"))["total"] \
+        revenue = orders.aggregate(total=Sum("product_total"))["total"] \
             or Decimal("0")
         purchase_cost = purchases.aggregate(
             total=Sum("total_amount"))["total"] or Decimal("0")
@@ -393,7 +408,7 @@ class AdminBatchSettlementView(APIView):
                     row["count"], row["amount"] or Decimal("0"))
             return result
 
-        cash = per_staff(orders, "cash_collector_staff_id", "order_total")
+        cash = per_staff(orders, "cash_collector_staff_id", "product_total")
         delivered = per_staff(orders, "delivery_staff_id")
         bought = per_staff(purchases, "purchase_staff_id", "total_amount")
         transferred = per_staff(transfers, "from_staff_id", "amount")
@@ -425,6 +440,11 @@ class AdminBatchSettlementView(APIView):
             "purchase_batch_code": purchase_batch_code,
             "totals": {
                 "revenue": str(services.money(revenue)),
+                "product_total": str(services.money(revenue)),
+                "shipping_total": str(services.money(
+                    orders.aggregate(total=Sum("shipping_fee"))["total"])),
+                "order_total": str(services.money(
+                    orders.aggregate(total=Sum("order_total"))["total"])),
                 "purchase_cost": str(services.money(purchase_cost)),
                 "profit": str(services.money(profit)),
                 # Per-staff share (same value as each staff row).
@@ -435,4 +455,68 @@ class AdminBatchSettlementView(APIView):
             },
             "staff": staff_rows,
             "batches": batches,
+        })
+
+
+SHOP_INFO = {
+    "name": "HoLe The Spirits",
+    "slogan": "Hold The Spirit, Own The Night",
+    "phones": ["0945.814.050", "0962.894.967", "0343.497.924"],
+    "stores": [
+        "Đường G, Khu phố Bình An, Phường Trấn Biên, Đồng Nai",
+        "Khu phố 3, Phường Tam Hiệp, Đồng Nai",
+        "Khu phố 5, Phường Tam Hiệp, Đồng Nai",
+    ],
+}
+
+
+class AdminOrderInvoiceView(APIView):
+    """Invoice data for one order (frontend prints / saves PDF)."""
+    permission_classes = [IsStaff]
+
+    def get(self, request, pk):
+        order = (Order.objects.filter(pk=pk, deleted_at__isnull=True)
+                 .select_related("order_status", "order_source",
+                                 "sale_staff", "delivery_staff",
+                                 "cash_collector_staff")
+                 .prefetch_related("items").first())
+        if order is None:
+            return ApiResponse.error(
+                message="Đơn hàng không tồn tại.",
+                errors={"id": "Order not found."},
+                status_code=status.HTTP_404_NOT_FOUND)
+        items = [{
+            "product_name": item.product_name_snapshot,
+            "sku": item.sku_snapshot,
+            "quantity": str(item.quantity),
+            "unit_price": str(services.money(item.unit_price)),
+            "discount_amount": str(services.money(item.discount_amount)),
+            "subtotal": str(services.money(item.subtotal)),
+            "note": item.note,
+        } for item in order.items.all() if item.deleted_at is None]
+        return ApiResponse.success(data={
+            "shop": SHOP_INFO,
+            "invoice_no": order.order_no,
+            "order_no": order.order_no,
+            "order_date": order.order_date,
+            "batch_code": order.batch_code,
+            "status_code": order.order_status.code,
+            "customer": {
+                "name": order.customer_name,
+                "phone": order.customer_phone,
+                "receiver_name": order.shipping_receiver_name,
+                "receiver_phone": order.shipping_receiver_phone,
+                "address": order.shipping_address,
+                "note": order.customer_note,
+            },
+            "sale_staff_name": (order.sale_staff.full_name
+                                if order.sale_staff_id else None),
+            "delivery_staff_name": (order.delivery_staff.full_name
+                                    if order.delivery_staff_id else None),
+            "items": items,
+            "product_subtotal": str(services.money(order.product_subtotal)),
+            "discount_amount": str(services.money(order.discount_amount)),
+            "product_total": str(services.money(order.product_total)),
+            "shipping_fee": str(services.money(order.shipping_fee)),
+            "order_total": str(services.money(order.order_total)),
         })

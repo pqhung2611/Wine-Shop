@@ -586,19 +586,12 @@ class BatchSettlementTests(WorkflowBase):
         self.assertTrue(any(b["batch_code"] == "22"
                             for b in data["batches"]))
 
-        # Excel-style offset only when explicitly requested.
+        # Đợt nhập luôn bằng Đợt bán: purchase_batch_code override
+        # is ignored even when explicitly requested.
         override = self.client.get(
             "/api/admin/reports/batch-settlement/?batch_code=22"
             "&purchase_batch_code=16").data["data"]
-        self.assertEqual(override["purchase_batch_code"], "16")
-        self.assertEqual(Decimal(override["totals"]["purchase_cost"]),
-                         Decimal("600000"))
-        self.assertEqual(Decimal(override["totals"]["profit_share"]),
-                         Decimal("200000"))
-        hung = next(r for r in override["staff"]
-                    if r["staff_name"] == "Hùng Lê")
-        self.assertEqual(Decimal(hung["settlement_due"]),
-                         Decimal("100000"))
+        self.assertEqual(override["purchase_batch_code"], "22")
 
 
 class SeedAndMigrationTests(WorkflowBase):
