@@ -959,7 +959,8 @@ MASTERDATA = {
         "aliases": {"code": "warehouse_code", "name": "warehouse_name"},
         "required": ["warehouse_code", "warehouse_name"],
         "unique": ["warehouse_code"],
-        "search": ["warehouse_code", "warehouse_name"],
+        "search": ["warehouse_code", "warehouse_name",
+                   "manager_staff__full_name"],
         "order": ["warehouse_name", "id"],
     },
     "suppliers": {
@@ -1094,6 +1095,12 @@ def _save_masterdata(request, kind, config, obj, data):
             setattr(obj, field, value)
         obj.updated_by = request.user
         obj.save()
+    if kind == "warehouses" and obj.manager_staff_id:
+        # Keep both sides of warehouse<->staff in sync: the manager's
+        # default warehouse is this warehouse.
+        Staff.objects.filter(pk=obj.manager_staff_id).exclude(
+            default_warehouse_id=obj.pk).update(
+                default_warehouse_id=obj.pk)
     return obj
 
 

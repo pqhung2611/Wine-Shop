@@ -26,7 +26,7 @@ import {
   X,
 } from "lucide-react";
 import { apiFetch, asList } from "@/lib/api";
-import { idOf, textOf, type Row } from "@/lib/adminOps";
+import { idOf, textOf, type Row, type StaffMember } from "@/lib/adminOps";
 import {
   ActiveBadge,
   EmptyRow,
@@ -56,7 +56,7 @@ type Kind = "categories" | "brands" | "units" | "warehouses" | "suppliers";
 type FieldDef = {
   key: string;
   label: string;
-  type: "text" | "number" | "checkbox" | "parent" | "email" | "tel";
+  type: "text" | "number" | "checkbox" | "parent" | "staff" | "email" | "tel";
   required?: boolean;
   placeholder?: string;
   /** Auto-fill from this field's value (slugified) when left blank. */
@@ -118,10 +118,11 @@ const KINDS: KindDef[] = [
     label: "Kho hàng",
     singular: "kho hàng",
     icon: Warehouse,
-    hint: "Danh mục kho (mỗi nhân viên giữ một kho). Tồn kho, chia hàng và nhập hàng nằm ở các tab riêng.",
+    hint: "Mỗi nhân sự phụ trách cố định 1 kho: đơn Hoàn thành trừ kho người giao, nhập hàng cộng kho người nhập, chia hàng chuyển giữa 2 kho. Gắn nhân sự phụ trách tại đây.",
     fields: [
       { key: "warehouse_code", label: "Mã kho", type: "text", required: true, placeholder: "VD: KHO-HUNG-LE" },
       { key: "warehouse_name", label: "Tên kho", type: "text", required: true, placeholder: "VD: Kho Hùng Lê" },
+      { key: "manager_staff_id", label: "Nhân sự phụ trách kho", type: "staff" },
       { key: "phone", label: "Số điện thoại", type: "tel", placeholder: "09…" },
       { key: "address", label: "Địa chỉ", type: "text", placeholder: "Địa chỉ kho" },
       { key: "is_active", label: "Đang dùng", type: "checkbox" },
@@ -158,7 +159,10 @@ function formFromRow(def: KindDef, row: Row): FormState {
   const form = blankForm(def);
   for (const f of def.fields) {
     if (f.type === "checkbox") form[f.key] = boolOf(row[f.key], true);
-    else if (f.type === "parent") {
+    else if (f.type === "staff") {
+      const sid = idOf(row[f.key]);
+      form[f.key] = sid ? String(sid) : "";
+    } else if (f.type === "parent") {
       const parentId = fkId(row, "parent");
       form[f.key] = parentId ? String(parentId) : "";
     } else form[f.key] = str(row[f.key] ?? "");
@@ -166,7 +170,13 @@ function formFromRow(def: KindDef, row: Row): FormState {
   return form;
 }
 
-export default function MasterdataTab({ onUnauthorized }: { onUnauthorized: () => void }) {
+export default function MasterdataTab({
+  staff = [],
+  onUnauthorized,
+}: {
+  staff?: StaffMember[];
+  onUnauthorized: () => void;
+}) {
   const [kind, setKind] = useState<Kind>("categories");
   const [rows, setRows] = useState<Row[]>([]);
   const [loading, setLoading] = useState(true);
@@ -246,8 +256,7 @@ export default function MasterdataTab({ onUnauthorized }: { onUnauthorized: () =
     const q = search.trim().toLowerCase();
     if (!q) return ordered;
     return ordered.filter(({ row }) =>
-      def.fields
-        .map((f) => str(row[f.key]))
+      [...def.fields.map((f) => str(row[f.key])), str(row.manager_staff_name)]
         .join(" ")
         .toLowerCase()
         .includes(q),
@@ -301,7 +310,7 @@ export default function MasterdataTab({ onUnauthorized }: { onUnauthorized: () =
         return setError(`“${f.label}” không được để trống.`);
       }
       if (f.type === "number") payload[f.key] = parseAmount(text) ?? 0;
-      else if (f.type === "parent") payload[f.key] = text ? Number(text) : null;
+      else if (f.type === "parent" || f.type === "staff") payload[f.key] = text ? Number(text) : null;
       else payload[f.key] = text;
     }
 
@@ -368,6 +377,12 @@ export default function MasterdataTab({ onUnauthorized }: { onUnauthorized: () =
           inactiveLabel="Đã tắt"
         />
       );
+    }
+    if (f.type === "staff") {
+      const name = textOf(row.manager_staff_name);
+      if (name !== "—") return name;
+      const sid = idOf(row[f.key]);
+      return staff.find((m) => m.id === sid)?.name ?? "— Chưa gắn nhân sự —";
     }
     if (f.type === "parent") {
       const parentId = fkId(row, "parent");
@@ -478,6 +493,29 @@ export default function MasterdataTab({ onUnauthorized }: { onUnauthorized: () =
                       onChange={(v) => setForm((prev) => (prev ? { ...prev, [f.key]: v } : prev))}
                     />
                   </div>
+                );
+              }
+              if (f.type === "staff") {
+                return (
+                  <label key={f.key} className={labelCls}>
+                    {f.label}
+                    <select
+                      value={str(form[f.key])}
+                      onChange={(e) =>
+                        setForm((prev) => (prev ? { ...prev, [f.key]: e.target.value } : prev))
+                      }
+                      className={`${inputCls} mt-1.5`}
+                    >
+                      <option value="">— Chưa gắn nhân sự —</option>
+                      {staff
+                        .filter((m) => m.id !== null)
+                        .map((m) => (
+                          <option key={m.id} value={String(m.id)}>
+                            {m.name}
+                          </option>
+                        ))}
+                    </select>
+                  </label>
                 );
               }
               if (f.type === "parent") {

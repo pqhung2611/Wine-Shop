@@ -371,12 +371,14 @@ function StaffSelect({
 
 export default function TransferTab({
   staff,
+  currentStaffName = "",
   onTransferred,
   onUnauthorized,
   open,
   onClose,
 }: {
   staff: StaffMember[];
+  currentStaffName?: string;
   onTransferred: () => void;
   onUnauthorized: () => void;
   /** Controlled from OpsSections header button; uncontrolled standalone. */
@@ -390,7 +392,7 @@ export default function TransferTab({
     onClose?.();
   };
 
-  const [fromName, setFromName] = useState("");
+  const [fromName, setFromName] = useState(currentStaffName);
   const [toName, setToName] = useState("");
   const [lines, setLines] = useState<TransferLine[]>([newLine()]);
   const [note, setNote] = useState("");

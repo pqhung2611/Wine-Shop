@@ -652,3 +652,74 @@ class SeedAndMigrationTests(WorkflowBase):
         self.assertEqual(stock_of("JAGER-700"), Decimal("8"))
         self.walk(order["id"], "CANCELLED")
         self.assertEqual(stock_of("JAGER-700"), Decimal("10"))
+
+
+class WarehouseStaffGapTests(WorkflowBase):
+    def test_masterdata_warehouse_shows_and_syncs_manager(self):
+        r = self.client.get("/api/admin/masterdata/warehouses/")
+        self.assertEqual(r.status_code, 200, r.data)
+        rows = r.data["data"]
+        hung = [w for w in rows if w["warehouse_code"] == "WH-HUNG-LE"][0]
+        self.assertEqual(hung["manager_staff_id"], self.hung.id)
+        self.assertEqual(hung["manager_staff_name"], self.hung.full_name)
+        # Reassign manager -> staff.default_warehouse syncs.
+        self.phat.default_warehouse = None
+        self.phat.save(update_fields=["default_warehouse"])
+        r = self.client.patch(
+            f"/api/admin/masterdata/warehouses/{self.wh_phat.id}/",
+            {"manager_staff_id": self.phat.id}, format="json")
+        self.assertEqual(r.status_code, 200, r.data)
+        self.phat.refresh_from_db()
+        self.assertEqual(self.phat.default_warehouse_id, self.wh_phat.id)
+
+    def test_me_exposes_default_warehouse(self):
+        r = self.client.get("/api/auth/me/")
+        self.assertEqual(r.status_code, 200, r.data)
+        self.assertEqual(r.data["data"]["default_warehouse_id"],
+                         self.wh_hung.id)
+        self.assertEqual(r.data["data"]["staff_id"], self.hung.id)
+
+    def test_shortage_suggests_transfer_from_other_warehouse(self):
+        add_stock(self.variant700, 5, "WH-QUANG-HUNG")
+        order = self.create_order(
+            items=[{"product_variant_id": self.variant700.id,
+                    "quantity": 2}],
+            delivery_staff_id=self.hung.id,
+            cash_collector_staff_id=self.quang.id)
+        self.walk(order["id"], "CONFIRMED", "PREPARING", "SHIPPING")
+        r = self.patch(order["id"], {"status_code": "COMPLETED"},
+                       expect=400)
+        text = str(r.data)
+        self.assertIn("Gợi ý", text)
+        self.assertIn("chia", text)
+        self.assertIn(self.quang.full_name, text)
+
+    def test_history_filter_warehouse_and_staff(self):
+        for wh in (self.wh_quang, self.wh_hung):
+            purchase = self.client.post("/api/admin/purchases/", {
+                "supplier_id": self.supplier.id,
+                "warehouse_id": wh.id,
+                "items": [{"product_variant_id": self.variant700.id,
+                           "quantity": "3", "unit_cost": "300000"}],
+            }, format="json")
+            self.assertEqual(purchase.status_code, 201, purchase.data)
+        r = self.client.get("/api/admin/inventory/history/",
+                            {"staff_id": self.quang.id})
+        self.assertEqual(r.status_code, 200, r.data)
+        rows = r.data["results"]
+        self.assertTrue(rows)
+        self.assertTrue(all(row["staff_id"] == self.quang.id
+                            for row in rows))
+        self.assertTrue(all(row["warehouse_id"] == self.wh_quang.id
+                            for row in rows))
+
+    def test_no_direct_stock_edit_endpoint(self):
+        add_stock(self.variant700, 3, "WH-HUNG-LE")
+        row = WarehouseInventory.objects.get(
+            warehouse=self.wh_hung, product_variant=self.variant700)
+        for url in (f"/api/admin/inventory/{row.id}/",
+                    "/api/admin/inventory/"):
+            r = self.client.patch(url, {"quantity": 99}, format="json")
+            self.assertIn(r.status_code, (404, 405), url)
+        row.refresh_from_db()
+        self.assertEqual(row.quantity, Decimal("3"))

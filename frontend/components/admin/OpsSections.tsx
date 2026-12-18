@@ -573,11 +573,13 @@ function PurchaseForm({
 
 export function PurchasesSection({
   staff,
+  currentStaffName = "",
   onUnauthorized,
   refreshNonce,
   onPurchased,
 }: {
   staff: StaffMember[];
+  currentStaffName?: string;
   onUnauthorized: () => void;
   refreshNonce: number;
   onPurchased: () => void;
@@ -795,7 +797,17 @@ export function PurchasesSection({
         <button
           type="button"
           onClick={() => {
-            setCreateDraft((d) => (d.batch ? d : { ...d, batch: currentBatch }));
+            setCreateDraft((d) => {
+              const me = staff.find((s) => s.name === currentStaffName);
+              return {
+                ...d,
+                batch: d.batch || currentBatch,
+                importer: d.importer || currentStaffName,
+                warehouseId:
+                  d.warehouseId ||
+                  (me?.warehouseId ? String(me.warehouseId) : ""),
+              };
+            });
             setCreating(true);
             setMsg(null);
             setError(null);
@@ -1204,11 +1216,13 @@ export function PurchasesSection({
 
 export function TransfersSection({
   staff,
+  currentStaffName = "",
   onUnauthorized,
   refreshNonce,
   onTransferred,
 }: {
   staff: StaffMember[];
+  currentStaffName?: string;
   onUnauthorized: () => void;
   refreshNonce: number;
   onTransferred: () => void;
@@ -1372,6 +1386,7 @@ export function TransfersSection({
 
       <TransferTab
         staff={staff}
+        currentStaffName={currentStaffName}
         onUnauthorized={onUnauthorized}
         open={creating}
         onClose={() => setCreating(false)}

@@ -228,12 +228,15 @@ class AdminInventoryHistoryView(APIView):
               .select_related(
                   "inventory_transaction",
                   "inventory_transaction__inventory_transaction_type",
-                  "inventory_movement", "warehouse",
+                  "inventory_movement", "warehouse", "warehouse__manager_staff",
                   "product_variant", "product_variant__product"))
         warehouse_id = querying.int_param(request, "warehouse_id",
                                           "warehouse")
         if warehouse_id is not None:
             qs = qs.filter(warehouse_id=warehouse_id)
+        staff_id = querying.int_param(request, "staff_id", "staff")
+        if staff_id is not None:
+            qs = qs.filter(warehouse__manager_staff_id=staff_id)
         variant_id = querying.int_param(
             request, "product_variant_id", "variant_id", "variant")
         if variant_id is not None:

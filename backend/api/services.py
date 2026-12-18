@@ -170,7 +170,11 @@ class InsufficientStockError(Exception):
         names = ", ".join(
             f"{d['product_name']} ({d['sku']}): cần {d['required']}, "
             f"còn {d['available']}" for d in details)
-        super().__init__(f"Không đủ tồn kho: {names}")
+        suggestions = "; ".join(
+            d["suggestion"] for d in details if d.get("suggestion"))
+        super().__init__(
+            f"Không đủ tồn kho: {names}"
+            + (f". Gợi ý: {suggestions}" if suggestions else ""))
 
 
 class BundleConfigurationError(Exception):
@@ -607,15 +611,45 @@ def deduct_order_stock(order, user=None):
             available = rows[variant_id].quantity or Decimal("0")
             if available < entry["quantity"]:
                 variant = entry["variant"]
+                others = list(
+                    WarehouseInventory.objects.filter(
+                        product_variant_id=variant_id, quantity__gt=0,
+                        warehouse__is_active=True,
+                        warehouse__deleted_at__isnull=True)
+                    .exclude(warehouse_id=warehouse.id)
+                    .select_related("warehouse",
+                                    "warehouse__manager_staff")
+                    .order_by("-quantity"))
+                other_rows = [{
+                    "warehouse_id": r.warehouse_id,
+                    "warehouse_name": r.warehouse.warehouse_name,
+                    "staff_id": r.warehouse.manager_staff_id,
+                    "staff_name": (r.warehouse.manager_staff.full_name
+                                   if r.warehouse.manager_staff_id
+                                   else None),
+                    "quantity": str(r.quantity or Decimal("0")),
+                } for r in others]
+                shortage = entry["quantity"] - available
+                suggestion = None
+                if other_rows:
+                    best = other_rows[0]
+                    who = best["staff_name"] or best["warehouse_name"]
+                    suggestion = (
+                        f"chia {shortage} {variant.product.name} từ kho "
+                        f"{who} (còn {best['quantity']}) sang kho "
+                        f"{warehouse.warehouse_name} trước khi giao")
                 insufficient.append({
                     "product_variant_id": variant_id,
                     "sku": variant.sku,
                     "product_name": variant.product.name,
                     "required": str(entry["quantity"]),
                     "available": str(available),
+                    "shortage": str(shortage),
                     "warehouse_id": warehouse.id,
                     "warehouse_code": warehouse.warehouse_code,
                     "warehouse_name": warehouse.warehouse_name,
+                    "other_warehouses": other_rows,
+                    "suggestion": suggestion,
                 })
         if insufficient:
             raise InsufficientStockError(insufficient)

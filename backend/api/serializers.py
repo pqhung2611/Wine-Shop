@@ -492,6 +492,9 @@ class UserSerializer(serializers.Serializer):
     username = serializers.CharField(read_only=True)
     full_name = serializers.SerializerMethodField()
     staff_id = serializers.IntegerField(read_only=True)
+    default_warehouse_id = serializers.SerializerMethodField()
+    default_warehouse_name = serializers.SerializerMethodField()
+    default_warehouse_code = serializers.SerializerMethodField()
     staff_code = serializers.CharField(source="staff.staff_code", read_only=True,
                                        default=None)
     position_code = serializers.CharField(
@@ -506,6 +509,31 @@ class UserSerializer(serializers.Serializer):
     @extend_schema_field(serializers.CharField())
     def get_full_name(self, obj):
         return obj.get_full_name()
+
+    def _warehouse(self, obj):
+        staff = getattr(obj, "staff", None)
+        if staff is None:
+            return None
+        wh = getattr(staff, "default_warehouse", None)
+        if wh is not None and wh.is_active and wh.deleted_at is None:
+            return wh
+        return staff.managed_warehouses.filter(
+            is_active=True, deleted_at__isnull=True).order_by("id").first()
+
+    @extend_schema_field(serializers.IntegerField(allow_null=True))
+    def get_default_warehouse_id(self, obj):
+        wh = self._warehouse(obj)
+        return wh.id if wh else None
+
+    @extend_schema_field(serializers.CharField(allow_null=True))
+    def get_default_warehouse_name(self, obj):
+        wh = self._warehouse(obj)
+        return wh.warehouse_name if wh else None
+
+    @extend_schema_field(serializers.CharField(allow_null=True))
+    def get_default_warehouse_code(self, obj):
+        wh = self._warehouse(obj)
+        return wh.warehouse_code if wh else None
 
 
 class AdminOrderItemInputSerializer(serializers.Serializer):
@@ -1002,6 +1030,11 @@ class InventoryHistorySerializer(serializers.Serializer):
         source="warehouse.warehouse_code", read_only=True)
     warehouse_name = serializers.CharField(
         source="warehouse.warehouse_name", read_only=True)
+    staff_id = serializers.IntegerField(
+        source="warehouse.manager_staff_id", read_only=True, default=None)
+    staff_name = serializers.CharField(
+        source="warehouse.manager_staff.full_name", read_only=True,
+        default=None)
     product_variant_id = serializers.IntegerField(read_only=True)
     product_id = serializers.IntegerField(
         source="product_variant.product_id", read_only=True)
@@ -1359,11 +1392,16 @@ class UnitSerializer(serializers.ModelSerializer):
 class WarehouseSerializer(serializers.ModelSerializer):
     code = serializers.CharField(source="warehouse_code", read_only=True)
     name = serializers.CharField(source="warehouse_name", read_only=True)
+    manager_staff_name = serializers.CharField(
+        source="manager_staff.full_name", read_only=True, default=None)
+    manager_staff_code = serializers.CharField(
+        source="manager_staff.staff_code", read_only=True, default=None)
 
     class Meta:
         model = Warehouse
         fields = ["id", "warehouse_code", "warehouse_name", "code", "name",
-                  "manager_staff_id", "phone", "address", "description",
+                  "manager_staff_id", "manager_staff_name",
+                  "manager_staff_code", "phone", "address", "description",
                   "is_active"]
 
 

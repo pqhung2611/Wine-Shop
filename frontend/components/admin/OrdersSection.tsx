@@ -564,11 +564,13 @@ function OrderForm({
 
 export default function OrdersSection({
   staff,
+  currentStaffName = "",
   onUnauthorized,
   refreshNonce,
   querySeed,
 }: {
   staff: StaffMember[];
+  currentStaffName?: string;
   onUnauthorized: () => void;
   refreshNonce: number;
   querySeed: { value: string; nonce: number };
@@ -914,9 +916,15 @@ export default function OrdersSection({
         <button
           type="button"
           onClick={() => {
-            setCreateDraft((d) =>
-              d.batchCode ? d : { ...d, batchCode: currentBatch },
-            );
+            setCreateDraft((d) => ({
+              ...d,
+              batchCode: d.batchCode || currentBatch,
+              // Default to the logged-in staff (editable: noting for
+              // someone else is common).
+              saleStaff: d.saleStaff || currentStaffName,
+              deliveryStaff: d.deliveryStaff || currentStaffName,
+              cashHolder: d.cashHolder || currentStaffName,
+            }));
             setCreating(true);
             setMsg(null);
             setError(null);

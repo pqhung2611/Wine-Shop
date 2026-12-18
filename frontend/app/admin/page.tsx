@@ -49,6 +49,7 @@ import { ghostBtnCls, is401, panelCls } from "@/components/admin/adminUi";
 import { tableWrapCls, tdCls, thCls } from "@/components/admin/listUi";
 import {
   buildStaffDirectory,
+  idOf,
   pick,
   textOf,
   type Row,
@@ -260,6 +261,14 @@ export default function AdminDashboardPage() {
       }),
     [warehouses],
   );
+
+  const currentStaffName = useMemo(() => {
+    const sid = idOf(me?.staff_id);
+    const byId = sid ? staff.find((s) => s.id === sid) : undefined;
+    if (byId) return byId.name;
+    const full = String(me?.full_name ?? "").trim();
+    return staff.some((s) => s.name === full) ? full : "";
+  }, [me, staff]);
 
   const counts = asRow(overview?.counts);
   const badges: Partial<Record<Tab, number>> = {
@@ -485,6 +494,7 @@ export default function AdminDashboardPage() {
           {tab === "orders" && (
             <OrdersSection
               staff={staff}
+              currentStaffName={currentStaffName}
               onUnauthorized={toLogin}
               refreshNonce={refreshNonce}
               querySeed={orderQuerySeed}
@@ -503,6 +513,7 @@ export default function AdminDashboardPage() {
           {tab === "transfer" && (
             <TransfersSection
               staff={staff}
+              currentStaffName={currentStaffName}
               onUnauthorized={toLogin}
               refreshNonce={refreshNonce}
               onTransferred={refreshAll}
@@ -512,6 +523,7 @@ export default function AdminDashboardPage() {
           {tab === "purchase" && (
             <PurchasesSection
               staff={staff}
+              currentStaffName={currentStaffName}
               onUnauthorized={toLogin}
               refreshNonce={refreshNonce}
               onPurchased={refreshAll}
@@ -524,7 +536,9 @@ export default function AdminDashboardPage() {
             <BundlesTab onUnauthorized={toLogin} refreshNonce={refreshNonce} />
           )}
 
-          {tab === "masterdata" && <MasterdataTab onUnauthorized={toLogin} />}
+          {tab === "masterdata" && (
+            <MasterdataTab staff={staff} onUnauthorized={toLogin} />
+          )}
 
           {tab === "recipes" && <RecipesTab onUnauthorized={toLogin} />}
 

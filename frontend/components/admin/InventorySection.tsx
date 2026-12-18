@@ -106,6 +106,7 @@ function HistoryModal({
                   <tr className="border-b border-emerald-400/15 text-xs tracking-widest text-orange-400 uppercase">
                     <th className={thCls}>Ngày / Mã phiếu</th>
                     <th className={thCls}>Loại biến động</th>
+                    <th className={thCls}>Kho / Nhân sự</th>
                     <th className={`${thCls} text-right tabular-nums`}>Thay đổi</th>
                     <th className={thCls}>Tham chiếu / Ghi chú</th>
                   </tr>
@@ -130,6 +131,14 @@ function HistoryModal({
                         </td>
                         <td className={`${tdCls} font-medium text-emerald-50`}>
                           {textOf(pick(r, ["type_name", "type_code", "movement_code"]))}
+                        </td>
+                        <td className={`${tdCls} text-emerald-100/70`}>
+                          {textOf(pick(r, ["warehouse_name", "warehouse_code"]))}
+                          {Boolean(r.staff_name) && (
+                            <span className="block text-xs text-emerald-100/50">
+                              {textOf(r.staff_name)}
+                            </span>
+                          )}
                         </td>
                         <td
                           className={`${tdCls} text-right tabular-nums font-black whitespace-nowrap ${
@@ -354,6 +363,33 @@ export default function InventorySection({
               </select>
             </label>
           )}
+          <label className={labelCls}>
+            Kho / Nhân sự phụ trách
+            <select
+              value={list.filters.extra.staff_id ?? ""}
+              onChange={(e) => {
+                const member = staff.find(
+                  (m) => m.id !== null && String(m.id) === e.target.value,
+                );
+                patchExtra({
+                  staff_id: e.target.value,
+                  warehouse_id: member?.warehouseId
+                    ? String(member.warehouseId)
+                    : "",
+                });
+              }}
+              className={`${inputCls} mt-1.5`}
+            >
+              <option value="">Tất cả kho</option>
+              {staff
+                .filter((m) => m.id !== null)
+                .map((m) => (
+                  <option key={m.id} value={String(m.id)}>
+                    Kho {m.name}
+                  </option>
+                ))}
+            </select>
+          </label>
           {selectedWarehouse && (
             <label className={labelCls}>
               Kho đang lọc
@@ -365,7 +401,7 @@ export default function InventorySection({
                 <button
                   type="button"
                   aria-label="Bỏ lọc kho"
-                  onClick={() => patchExtra({ warehouse_id: "" })}
+                  onClick={() => patchExtra({ warehouse_id: "", staff_id: "" })}
                   className="flex size-8 shrink-0 items-center justify-center rounded-full hover:bg-white/10 hover:text-red-300"
                 >
                   <X className="size-4" aria-hidden />
