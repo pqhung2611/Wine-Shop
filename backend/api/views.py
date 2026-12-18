@@ -1392,7 +1392,8 @@ class AdminPurchaseListCreateView(APIView):
     def get(self, request):
         qs = (Purchase.objects.filter(deleted_at__isnull=True)
               .select_related("purchase_status", "supplier", "warehouse",
-                              "purchase_staff")
+                              "purchase_staff", "restock_lot",
+                              "restock_lot__source_batch")
               .prefetch_related(Prefetch(
                   "items",
                   queryset=PurchaseItem.objects.filter(
@@ -1405,6 +1406,7 @@ class AdminPurchaseListCreateView(APIView):
                 | Q(supplier_name_snapshot__icontains=search)
                 | Q(warehouse_name_snapshot__icontains=search)
                 | Q(batch_code__icontains=search)
+                | Q(restock_lot__code__icontains=search)
                 | Q(note__icontains=search)
                 | Q(items__sku_snapshot__icontains=search)
                 | Q(items__product_name_snapshot__icontains=search))
@@ -1428,6 +1430,16 @@ class AdminPurchaseListCreateView(APIView):
         batch = querying.param(request, "batch_code", "batch")
         if batch:
             qs = qs.filter(batch_code=batch)
+        # Restock-lot slips: ?restock_lot_id=<id> (or "none" for
+        # purchases not linked to any lot).
+        lot_param = querying.param(request, "restock_lot_id", "restock_lot")
+        if lot_param:
+            if str(lot_param).lower() in ("none", "null", "0"):
+                qs = qs.filter(restock_lot__isnull=True)
+            else:
+                lot_id = querying.int_param(request, "restock_lot_id")
+                if lot_id is not None:
+                    qs = qs.filter(restock_lot_id=lot_id)
         cash_returned = querying.bool_param(
             request, "is_cash_returned", "da_chuyen_lai")
         if cash_returned is not None:
@@ -1646,7 +1658,8 @@ class AdminPurchaseDetailView(APIView):
         return get_object_or_404(
             Purchase.objects.select_related(
                 "purchase_status", "supplier", "warehouse",
-                "purchase_staff")
+                "purchase_staff", "restock_lot",
+                "restock_lot__source_batch")
             .prefetch_related(Prefetch(
                 "items",
                 queryset=PurchaseItem.objects.filter(

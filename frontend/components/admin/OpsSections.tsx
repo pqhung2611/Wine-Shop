@@ -169,6 +169,7 @@ const importerNameOf = (row: Row) =>
     pick(row, ["imported_by_name", "importer_name", "imported_by", "importer", "created_by_name", "created_by"]),
   );
 const batchCodeOf = (row: Row) => textOf(pick(row, ["batch_code", "purchase_batch", "batch"]));
+const lotCodeOf = (row: Row) => textOf(pick(row, ["restock_lot_code"]));
 
 /* ------------------------------------------------------------------ */
 /* Purchase form (create + edit share it)                              */
@@ -453,7 +454,7 @@ function PurchaseForm({
             <option value="">— Không, nhập theo đợt bán —</option>
             {lots.map((l) => (
               <option key={String(l.id)} value={String(l.id)}>
-                Lô {String(l.code)} · đợt {String(l.source_batch_code)} · {formatVND(l.planned_amount ?? 0)}
+                Lô {String(l.code)} · đợt {String(l.source_batch_code)} · dự kiến {formatVND(l.planned_amount ?? 0)} · đã mua {formatVND(l.purchased_amount ?? l.spent_total ?? 0)} · còn lại {formatVND(l.remaining_amount ?? 0)}
               </option>
             ))}
           </select>
@@ -601,6 +602,9 @@ export function PurchasesSection({
   const [transitioning, setTransitioning] = useState<string | null>(null);
   const [msg, setMsg] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [lots, setLots] = useState<Row[]>([]);
+  const [lotDetail, setLotDetail] = useState<Row | null>(null);
+  const [lotDetailLoading, setLotDetailLoading] = useState(false);
 
   // Supplier datalist/filter + batch filter options + current batch.
   useEffect(() => {
@@ -633,6 +637,15 @@ export function PurchasesSection({
             }))
             .filter((b) => b.code !== ""),
         );
+      })
+      .catch((err: unknown) => {
+        if (!cancelled && is401(err)) onUnauthorized();
+      });
+    apiFetch<unknown>("/admin/restock-lots/")
+      .then((data) => {
+        if (cancelled) return;
+        const d = unwrapEnvelope(data);
+        setLots(Array.isArray(d) ? (d as Row[]) : []);
       })
       .catch((err: unknown) => {
         if (!cancelled && is401(err)) onUnauthorized();
@@ -702,6 +715,20 @@ export function PurchasesSection({
     } finally {
       setDetailLoading(false);
     }
+  };
+
+  const openLotDetail = async (lotId: unknown) => {
+    if (!lotId) return;
+    setLotDetailLoading(true);
+    try {
+      const d = unwrapEnvelope(await apiFetch<unknown>("/admin/restock-lots/"));
+      const list = Array.isArray(d) ? (d as Row[]) : [];
+      setLots(list);
+      setLotDetail(list.find((l) => String(l.id) === String(lotId)) ?? null);
+    } catch (err) {
+      if (is401(err)) return onUnauthorized();
+      setError(errorText(err, "Không tải được chi tiết lô nhập hàng."));
+    } finally { setLotDetailLoading(false); }
   };
 
   const saveEdit = async () => {
@@ -910,6 +937,22 @@ export function PurchasesSection({
               ))}
             </select>
           </label>
+          <label className={labelCls}>
+            Lô nhập hàng
+            <select
+              value={list.filters.extra.restock_lot_id ?? ""}
+              onChange={(e) => patchExtra({ restock_lot_id: e.target.value })}
+              className={`${inputCls} mt-1.5`}
+            >
+              <option value="">Tất cả các lô</option>
+              <option value="none">Không gắn lô (theo đợt bán)</option>
+              {lots.map((l) => (
+                <option key={String(l.id)} value={String(l.id)}>
+                  Lô {String(l.code)} · đợt {String(l.source_batch_code)} · còn lại {formatVND(l.remaining_amount ?? 0)}
+                </option>
+              ))}
+            </select>
+          </label>
         </FilterBar>
       </div>
 
@@ -926,13 +969,14 @@ export function PurchasesSection({
           <EmptyRow label="Không có phiếu nhập nào khớp bộ lọc." />
         ) : (
           <div className={tableWrapCls}>
-            <table className="w-full min-w-[1180px] text-left text-sm">
+            <table className="w-full min-w-[1300px] text-left text-sm">
               <thead>
                 <tr className="border-b border-emerald-400/15 text-xs tracking-widest text-orange-400 uppercase">
                   <th className={thCls}>Phiếu / Ngày</th>
                   <th className={thCls}>Nhà cung cấp</th>
                   <th className={thCls}>Kho · Người nhập</th>
                   <th className={thCls}>Đợt</th>
+                  <th className={thCls}>Lô nhập</th>
                   <th className={numThCls}>SL</th>
                   <th className={numThCls}>Tiền hàng</th>
                   <th className={numThCls}>Chiết khấu</th>
@@ -974,6 +1018,20 @@ export function PurchasesSection({
                       <td className={`${tdCls} whitespace-nowrap text-emerald-100/80`}>
                         {batchCodeOf(r)}
                       </td>
+                      <td className={`${tdCls} whitespace-nowrap`}>
+                        {r.restock_lot_id ? (
+                          <button
+                            type="button"
+                            onClick={() => void openLotDetail(r.restock_lot_id)}
+                            title="Xem chi tiết lô nhập hàng"
+                            className="rounded-full bg-orange-500/15 px-3 py-1 text-xs font-bold text-orange-300 transition hover:bg-orange-500/25"
+                          >
+                            {lotCodeOf(r) !== "—" ? lotCodeOf(r) : `Lô #${textOf(r.restock_lot_id)}`}
+                          </button>
+                        ) : (
+                          <span className="text-emerald-100/45">—</span>
+                        )}
+                      </td>
                       <td className={`${numTdCls} whitespace-nowrap text-emerald-50`}>
                         {totalQty(r).toLocaleString("vi-VN")}
                       </td>
@@ -1012,6 +1070,82 @@ export function PurchasesSection({
         )}
         <Pager list={list} />
       </div>
+
+      {lotDetailLoading && (
+        <div className="mt-4"><LoadingRow label="Đang tải chi tiết lô…" /></div>
+      )}
+      {lotDetail && (
+        <OpsModal
+          title={`Lô ${textOf(lotDetail.code)} · từ đợt ${textOf(lotDetail.source_batch_code)}`}
+          subtitle="Chi tiết lô nhập hàng · các phiếu nhập gắn lô này xem ngay trong danh sách Nhập hàng (lọc theo lô)"
+          badge={<span className="rounded-full bg-orange-500 px-3 py-1 text-xs font-bold text-emerald-950">{textOf(lotDetail.status)}</span>}
+          onClose={() => setLotDetail(null)}
+          maxWidth="max-w-6xl"
+        >
+          <div className="mt-4 grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+            {([
+              ["Dự kiến nhập", lotDetail.planned_amount],
+              ["Đã mua (các phiếu)", lotDetail.purchased_amount ?? lotDetail.spent_total],
+              ["Còn lại so với dự kiến", lotDetail.remaining_amount],
+              ["Đã gom quỹ", lotDetail.paid_total],
+              ["Còn thiếu quỹ", lotDetail.shortfall],
+              ["Lời rút ra", lotDetail.profit_withdrawal_total],
+              ["Vốn góp thêm", lotDetail.extra_capital_total],
+            ] as [string, unknown][]).map(([label, v]) => (
+              <div key={label} className="rounded-2xl border border-emerald-400/15 bg-black/25 p-4">
+                <p className="text-xs font-semibold tracking-widest text-orange-400 uppercase">{label}</p>
+                <p className="mt-1 text-right text-xl font-black tabular-nums text-white">{formatVND(v ?? 0)}</p>
+              </div>
+            ))}
+          </div>
+          <h4 className="mt-6 text-base font-bold text-orange-50">
+            Phiếu nhập của lô ({toNumber(lotDetail.purchases_count).toLocaleString("vi-VN")} phiếu)
+          </h4>
+          {(Array.isArray(lotDetail.purchases) ? (lotDetail.purchases as Row[]) : []).length === 0 ? (
+            <p className="mt-2 text-sm text-emerald-100/60">Chưa có phiếu nào gắn lô này.</p>
+          ) : (
+            <div className={`${tableWrapCls} mt-3`}>
+              <table className="w-full min-w-[760px] text-left text-sm">
+                <thead><tr className="border-b border-emerald-400/15 text-xs tracking-widest text-orange-400 uppercase">
+                  <th className={thCls}>Phiếu</th><th className={thCls}>Ngày nhập</th>
+                  <th className={thCls}>Nhà cung cấp</th><th className={thCls}>Kho</th>
+                  <th className={centerThCls}>Trạng thái</th>
+                  <th className={numThCls}>Tổng phiếu</th>
+                </tr></thead>
+                <tbody>{(lotDetail.purchases as Row[]).map((p) => (
+                  <tr key={textOf(p.id)} className="border-b border-white/5 last:border-0">
+                    <td className={`${tdCls} font-semibold text-emerald-50`}>{textOf(p.purchase_no)}</td>
+                    <td className={`${tdCls} tabular-nums whitespace-nowrap`}>{formatDate(p.purchase_date).slice(0, 10)}</td>
+                    <td className={tdCls}>{textOf(p.supplier_name)}</td>
+                    <td className={tdCls}>{textOf(p.warehouse_name)}</td>
+                    <td className={centerTdCls}><span className="rounded-full bg-white/10 px-3 py-1 text-xs font-bold text-emerald-100/80">{textOf(p.status_code)}</span></td>
+                    <td className={`${numTdCls} whitespace-nowrap font-semibold text-orange-200`}>{formatVND(p.total_amount ?? 0)}</td>
+                  </tr>))}
+                </tbody>
+              </table>
+            </div>
+          )}
+          <h4 className="mt-6 text-base font-bold text-orange-50">Bảng nộp tiền từng người</h4>
+          <div className={`${tableWrapCls} mt-3`}>
+            <table className="w-full min-w-[760px] text-left text-sm">
+              <thead><tr className="border-b border-emerald-400/15 text-xs tracking-widest text-orange-400 uppercase">
+                <th className={thCls}>Người</th>
+                <th className={numThCls}>Cần nộp</th>
+                <th className={numThCls}>Đã nộp</th>
+                <th className={numThCls}>Còn lại</th>
+              </tr></thead>
+              <tbody>{(Array.isArray(lotDetail.contributions) ? (lotDetail.contributions as Row[]) : []).map((c) => (
+                <tr key={textOf(c.id)} className="border-b border-white/5 last:border-0">
+                  <td className={`${tdCls} font-semibold text-emerald-50`}>{textOf(c.staff_name)}</td>
+                  {[c.amount_due, c.amount_paid, c.remaining].map((v, i) => (
+                    <td key={i} className={`${numTdCls} whitespace-nowrap`}>{formatVND(v ?? 0)}</td>
+                  ))}
+                </tr>))}
+              </tbody>
+            </table>
+          </div>
+        </OpsModal>
+      )}
 
       {creating && (
         <OpsModal
@@ -1183,6 +1317,12 @@ export function PurchasesSection({
                     { label: "Kho nhập", value: warehouseNameOf(detail) },
                     { label: "Người nhập", value: importerNameOf(detail) || "—" },
                     { label: "Đợt", value: batchCodeOf(detail) },
+                    {
+                      label: "Lô nhập hàng",
+                      value: detail.restock_lot_id
+                        ? `${lotCodeOf(detail) !== "—" ? lotCodeOf(detail) : `#${textOf(detail.restock_lot_id)}`}${detail.restock_lot_source_batch_code ? ` · từ đợt ${textOf(detail.restock_lot_source_batch_code)}` : ""}`
+                        : "— (nhập theo đợt bán)",
+                    },
                     {
                       label: "Ngày nhập",
                       value: formatDate(pick(detail, ["purchase_date", "created_at"])),

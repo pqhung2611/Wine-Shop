@@ -26,7 +26,7 @@ from api import services
 from api.audit import write_audit as audit
 from apps.catalog.models import ProductVariant
 from apps.orders.models import Order
-from apps.purchase.models import Purchase
+from apps.purchase.models import Purchase, PurchaseItem
 from apps.staff.models import Staff
 from apps.system.models import (AdjustmentSlip, MoneyBagTransaction,
                                 RestockContribution, RestockLot, SalesBatch)
@@ -205,6 +205,116 @@ def public_settlement(batch_code):
     return {"totals": data["totals"], "staff": data["staff"]}
 
 
+def parse_planned(raw):
+    """Decimal planned amount or None; raises ValidationError."""
+    if raw in (None, ""):
+        return None
+    try:
+        planned = services.money(Decimal(str(raw)))
+    except Exception:
+        raise serializers.ValidationError(
+            {"planned_restock_amount": "Must be a number."})
+    if planned < 0:
+        raise serializers.ValidationError(
+            {"planned_restock_amount": "Must be >= 0."})
+    return planned
+
+
+def latest_cost(variant):
+    """(unit_cost, source): newest purchase line cost for the variant
+    (non-cancelled), else the variant's configured cost_price."""
+    item = (PurchaseItem.objects.filter(
+        product_variant=variant, deleted_at__isnull=True,
+        purchase__deleted_at__isnull=True)
+        .exclude(purchase__purchase_status__code="CANCELLED")
+        .order_by("-purchase__purchase_date", "-id").first())
+    if item is not None:
+        return services.money(item.unit_cost), "latest_purchase"
+    if variant.cost_price is not None:
+        return services.money(variant.cost_price), "variant_cost_price"
+    return Decimal("0"), "none"
+
+
+def estimate_items(raw_items):
+    """Validate planned-restock item lines and price each at latest
+    cost. Returns (rows, total)."""
+    rows, total = [], Decimal("0")
+    for entry in raw_items or []:
+        if not isinstance(entry, dict):
+            raise serializers.ValidationError(
+                {"items": "Each item must be an object."})
+        variant_id = entry.get("product_variant_id") or entry.get("variant_id")
+        try:
+            quantity = Decimal(str(entry.get("quantity") or 0))
+        except Exception:
+            raise serializers.ValidationError(
+                {"items": "quantity must be a number."})
+        if not variant_id or quantity <= 0:
+            raise serializers.ValidationError(
+                {"items": "Each item needs product_variant_id and "
+                          "quantity > 0."})
+        variant = ProductVariant.objects.filter(
+            pk=variant_id, deleted_at__isnull=True) \
+            .select_related("product").first()
+        if variant is None:
+            raise serializers.ValidationError(
+                {"items": f"Variant {variant_id} not found."})
+        unit_cost, source = latest_cost(variant)
+        line_total = services.money(unit_cost * quantity)
+        total += line_total
+        rows.append({
+            "product_variant_id": variant.id,
+            "product_name": variant.product.name,
+            "sku": variant.sku,
+            "volume_ml": variant.volume_ml,
+            "quantity": str(quantity),
+            "unit_cost": str(unit_cost),
+            "cost_source": source,
+            "line_total": str(line_total),
+        })
+    return rows, services.money(total)
+
+
+def restock_preview(batch, planned, raw_items=None):
+    """Live preview before closing: settlement + profit withdrawal /
+    extra capital + per-person contribution rows for a planned amount
+    (same math create_restock_lot applies at close)."""
+    items, estimate_total = estimate_items(raw_items)
+    if planned is None:
+        planned = estimate_total if items else (
+            batch.planned_restock_amount or Decimal("0"))
+    data = settlement_data(batch.code)
+    pool = data["_profit"]
+    withdrawal_total = max(pool - planned, Decimal("0"))
+    extra_total = max(planned - pool, Decimal("0"))
+    rows = data["staff"]
+    n = len(rows) or 1
+    contributions = []
+    for row in rows:
+        withdrawal = withdrawal_total / n
+        extra = extra_total / n
+        due = (row["_held"] - row["_purchase"] - row["_fund"]
+               - row["_adj"] - withdrawal + extra)
+        contributions.append({
+            "staff_id": row["staff_id"], "staff_name": row["staff_name"],
+            "money_held": str(services.money(row["_held"])),
+            "profit_withdrawal": str(services.money(withdrawal)),
+            "extra_capital": str(services.money(extra)),
+            "amount_due": str(services.money(due)),
+        })
+    return {
+        "batch_code": batch.code, "status": batch.status,
+        "settlement": public_settlement(batch.code),
+        "pool_amount": str(services.money(pool)),
+        "planned_restock_amount": str(services.money(planned)),
+        "estimate_items": items,
+        "estimate_total": str(estimate_total),
+        "profit_withdrawal_total": str(services.money(withdrawal_total)),
+        "extra_capital_total": str(services.money(extra_total)),
+        "contributions": contributions,
+    }
+
+
 def batch_row(batch):
     pending = Order.objects.filter(
         deleted_at__isnull=True, batch_code=batch.code).exclude(
@@ -265,6 +375,57 @@ class AdminBatchListView(APIView):
                                    status_code=status.HTTP_201_CREATED)
 
 
+def _get_batch(code):
+    ensure_batches()
+    return SalesBatch.objects.filter(
+        code=str(code), deleted_at__isnull=True).first()
+
+
+class AdminBatchPlannedView(APIView):
+    """Save the planned restock amount on an OPEN batch before closing
+    (draft), so it survives reloads; closing reuses it."""
+    permission_classes = [IsStaff]
+
+    def patch(self, request, code):
+        batch = _get_batch(code)
+        if batch is None:
+            return ApiResponse.error(
+                message="Đợt không tồn tại.", errors={"code": "Not found."},
+                status_code=status.HTTP_404_NOT_FOUND)
+        if batch.status == "CLOSED":
+            return closed_batch_error(batch.code)
+        planned = parse_planned(request.data.get("planned_restock_amount"))
+        batch.planned_restock_amount = planned
+        batch.updated_by = request.user
+        batch.save(update_fields=["planned_restock_amount", "updated_at",
+                                  "updated_by"])
+        audit(request, "BATCH", "sales_batches", batch.id, "PLANNED",
+              {"code": batch.code,
+               "planned_restock_amount": (
+                   str(planned) if planned is not None else None)})
+        return ApiResponse.success(data={
+            "batch": batch_row(batch),
+            "preview": restock_preview(batch, planned),
+        })
+
+
+class AdminBatchRestockPreviewView(APIView):
+    """POST {planned_restock_amount?, items?: [{product_variant_id,
+    quantity}]} -> settlement + withdrawal/extra/contribution preview.
+    With items and no amount, planned = estimate at latest cost."""
+    permission_classes = [IsStaff]
+
+    def post(self, request, code):
+        batch = _get_batch(code)
+        if batch is None:
+            return ApiResponse.error(
+                message="Đợt không tồn tại.", errors={"code": "Not found."},
+                status_code=status.HTTP_404_NOT_FOUND)
+        planned = parse_planned(request.data.get("planned_restock_amount"))
+        return ApiResponse.success(data=restock_preview(
+            batch, planned, request.data.get("items")))
+
+
 class AdminBatchCloseView(APIView):
     permission_classes = [IsStaff]
 
@@ -289,17 +450,11 @@ class AdminBatchCloseView(APIView):
                         "pending_order_nos": list(
                             pending.values_list("order_no", flat=True)[:20])},
                 status_code=status.HTTP_400_BAD_REQUEST)
-        raw_planned = request.data.get("planned_restock_amount")
-        planned = None
-        if raw_planned not in (None, ""):
-            try:
-                planned = services.money(Decimal(str(raw_planned)))
-            except Exception:
-                raise serializers.ValidationError(
-                    {"planned_restock_amount": "Must be a number."})
-            if planned < 0:
-                raise serializers.ValidationError(
-                    {"planned_restock_amount": "Must be >= 0."})
+        # Amount entered/saved before closing is used when the close
+        # call itself does not carry one.
+        planned = parse_planned(request.data.get("planned_restock_amount"))
+        if planned is None:
+            planned = batch.planned_restock_amount
         with transaction.atomic():
             data = settlement_data(batch.code)
             snapshot = public_settlement(batch.code)
@@ -380,8 +535,19 @@ def lot_row(lot):
             "advance_due": str(c.advance_due),
         })
     purchases = lot.purchases.filter(deleted_at__isnull=True).exclude(
-        purchase_status__code="CANCELLED")
+        purchase_status__code="CANCELLED") \
+        .select_related("purchase_status") \
+        .order_by("-purchase_date", "-id")
     spent = purchases.aggregate(t=Sum("total_amount"))["t"] or Decimal("0")
+    purchase_rows = [{
+        "id": p.id, "purchase_no": p.purchase_no,
+        "purchase_date": p.purchase_date,
+        "supplier_name": p.supplier_name_snapshot,
+        "warehouse_name": p.warehouse_name_snapshot,
+        "batch_code": p.batch_code,
+        "status_code": p.purchase_status.code if p.purchase_status_id else None,
+        "total_amount": str(services.money(p.total_amount)),
+    } for p in purchases]
     shortfall = max(lot.planned_amount - paid_total, Decimal("0"))
     return {
         "id": lot.id, "code": lot.code,
@@ -395,7 +561,12 @@ def lot_row(lot):
         "advance_per_person": str(services.money(
             shortfall / len(contributions))) if contributions else "0",
         "spent_total": str(services.money(spent)),
-        "purchases_count": purchases.count(),
+        # Multiple purchase slips per lot: purchased vs planned.
+        "purchased_amount": str(services.money(spent)),
+        "remaining_amount": str(services.money(
+            lot.planned_amount - spent)),
+        "purchases_count": len(purchase_rows),
+        "purchases": purchase_rows,
         "contributions": contributions,
         "created_at": lot.created_at,
     }

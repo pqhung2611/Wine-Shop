@@ -5,7 +5,8 @@
  * (search / refresh / user / logout), responsive off-canvas on mobile.
  * Sections: Tổng quan (overview API + biểu đồ), Đơn hàng, Tồn kho, Chia hàng,
  * Nhập hàng, Sản phẩm, Combo & Gift Box, Masterdata, Công thức,
- * Tính tiền mỗi đợt, Báo cáo & Money Bag, Nhật ký thao tác.
+ * Đợt & Tính tiền, Lô nhập hàng, Phiếu điều chỉnh,
+ * Báo cáo & Money Bag, Nhật ký thao tác.
  * Topbar có chuông thông báo (đơn online mới / tồn thấp / thiếu quỹ).
  * Big lists paginate/filter on the server.
  */
@@ -16,7 +17,6 @@ import { useRouter } from "next/navigation";
 import {
   ArrowRightLeft,
   BarChart3,
-  Calculator,
   CalendarRange,
   Scale,
   Boxes,
@@ -41,7 +41,7 @@ import {
 } from "lucide-react";
 import Loading from "@/components/common/Loading";
 import AuditLogTab from "@/components/admin/AuditLogTab";
-import BatchSettlementTab from "@/components/admin/BatchSettlementTab";
+import BatchMoneyTab from "@/components/admin/BatchMoneyTab";
 import BatchManagementTab from "@/components/admin/BatchManagementTab";
 import BundlesTab from "@/components/admin/BundlesTab";
 import CatalogTab from "@/components/admin/CatalogTab";
@@ -81,8 +81,7 @@ const NAV: { id: Tab; label: string; icon: typeof ClipboardList }[] = [
   { id: "bundles", label: "Combo & Gift Box", icon: Gift },
   { id: "masterdata", label: "Masterdata", icon: Database },
   { id: "recipes", label: "Công thức", icon: Martini },
-  { id: "batch", label: "Tính tiền mỗi đợt", icon: Calculator },
-  { id: "batches", label: "Quản lý đợt", icon: CalendarRange },
+  { id: "batch_money", label: "Đợt & Tính tiền", icon: CalendarRange },
   { id: "lots", label: "Lô nhập hàng", icon: PackagePlus },
   { id: "adjustments", label: "Phiếu điều chỉnh", icon: Scale },
   { id: "sales", label: "Báo cáo & Money Bag", icon: BarChart3 },
@@ -630,15 +629,15 @@ export default function AdminDashboardPage() {
 
           {tab === "recipes" && <RecipesTab onUnauthorized={toLogin} />}
 
-          {tab === "batch" && (
-            <BatchSettlementTab
+          {tab === "batch_money" && (
+            <BatchMoneyTab
               staff={staff}
               onUnauthorized={toLogin}
               refreshNonce={refreshNonce}
             />
           )}
 
-          {(tab === "batches" || tab === "lots" || tab === "adjustments") && (
+          {(tab === "lots" || tab === "adjustments") && (
             <BatchManagementTab
               mode={tab}
               staff={staff}

@@ -30,8 +30,7 @@ export type AdminTabId =
   | "bundles"
   | "masterdata"
   | "recipes"
-  | "batch"
-  | "batches"
+  | "batch_money"
   | "lots"
   | "adjustments"
   | "sales"
@@ -166,7 +165,7 @@ export default function OverviewTab({
     { label: "Nhập hàng", icon: PackagePlus, tab: "purchase" },
     { label: "Chia hàng", icon: ArrowRightLeft, tab: "transfer" },
     { label: "Thêm combo / gift box", icon: Gift, tab: "bundles" },
-    { label: "Tính tiền mỗi đợt", icon: Wallet, tab: "batch" },
+    { label: "Đợt & Tính tiền", icon: Wallet, tab: "batch_money" },
   ];
 
   return (

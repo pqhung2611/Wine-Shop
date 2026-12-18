@@ -933,6 +933,11 @@ class PurchaseSerializer(serializers.ModelSerializer):
     discount_amount = serializers.SerializerMethodField()
     total_quantity = serializers.SerializerMethodField()
     items = serializers.SerializerMethodField()
+    restock_lot_code = serializers.CharField(
+        source="restock_lot.code", read_only=True, default=None)
+    restock_lot_source_batch_code = serializers.CharField(
+        source="restock_lot.source_batch.code", read_only=True,
+        default=None)
 
     @extend_schema_field(serializers.BooleanField())
     def get_is_cash_returned(self, obj):
@@ -971,7 +976,9 @@ class PurchaseSerializer(serializers.ModelSerializer):
                   "supplier_name_snapshot", "warehouse_name_snapshot",
                   "purchase_date", "received_date", "total_amount",
                   "product_subtotal", "discount_amount", "total_quantity",
-                  "batch_code", "restock_lot_id", "cash_returned_at", "is_cash_returned",
+                  "batch_code", "restock_lot_id", "restock_lot_code",
+                  "restock_lot_source_batch_code",
+                  "cash_returned_at", "is_cash_returned",
                   "note", "created_at", "items"]
 
     @extend_schema_field(serializers.ListField(child=serializers.DictField()))

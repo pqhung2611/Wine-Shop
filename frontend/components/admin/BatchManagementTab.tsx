@@ -1,7 +1,7 @@
 "use client";
-/** Quản lý đợt / Lô nhập hàng / Phiếu điều chỉnh. */
+/** Lô nhập hàng / Phiếu điều chỉnh. (Đợt & Tính tiền: BatchMoneyTab.) */
 import { useCallback, useEffect, useState } from "react";
-import { CalendarRange, PackagePlus, Scale } from "lucide-react";
+import { PackagePlus, Scale } from "lucide-react";
 import { apiFetch, formatVND, toNumber, unwrapEnvelope } from "@/lib/api";
 import { textOf, type Row, type StaffMember } from "@/lib/adminOps";
 import { EmptyRow, LoadingRow, Notice, errorText, inputCls, is401, labelCls, parseAmount, primaryBtnCls, smallBtnCls } from "./adminUi";
@@ -9,25 +9,21 @@ import { tableWrapCls, tdCls, thCls } from "./listUi";
 import { OpsModal } from "./opsUi";
 
 const rows = (v: unknown): Row[] => (Array.isArray(v) ? (v as Row[]) : []);
-const obj = (v: unknown): Row => (v && typeof v === "object" && !Array.isArray(v) ? (v as Row) : {});
 const date = (v: unknown) => {
   if (!v) return "-";
   const d = new Date(String(v));
-  return Number.isNaN(d.getTime()) ? "-" : d.toLocaleDateString("vi-VN");
+  return Number.isNaN(d.getTime()) ? "-" : `${String(d.getDate()).padStart(2, "0")}/${String(d.getMonth() + 1).padStart(2, "0")}/${d.getFullYear()}`;
 };
 
 export default function BatchManagementTab({ mode, staff, onUnauthorized, refreshNonce }: {
-  mode: "batches" | "lots" | "adjustments";
+  mode: "lots" | "adjustments";
   staff: StaffMember[]; onUnauthorized: () => void; refreshNonce: number;
 }) {
-  const [batches, setBatches] = useState<Row[]>([]);
-  const [current, setCurrent] = useState("");
   const [lots, setLots] = useState<Row[]>([]);
   const [slips, setSlips] = useState<Row[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [msg, setMsg] = useState<string | null>(null);
-  const [planned, setPlanned] = useState<Record<string, string>>({});
   const [pay, setPay] = useState<Record<string, string>>({});
   const [selectedLot, setSelectedLot] = useState<string | null>(null);
   const [showAdjustForm, setShowAdjustForm] = useState(false);
@@ -36,10 +32,7 @@ export default function BatchManagementTab({ mode, staff, onUnauthorized, refres
   const load = useCallback(async () => {
     setError(null);
     try {
-      if (mode === "batches") {
-        const d = obj(unwrapEnvelope(await apiFetch<unknown>("/admin/batches/")));
-        setBatches(rows(d.batches)); setCurrent(textOf(d.current_batch_code));
-      } else if (mode === "lots") {
+      if (mode === "lots") {
         setLots(rows(unwrapEnvelope(await apiFetch<unknown>("/admin/restock-lots/"))));
       } else {
         setSlips(rows(unwrapEnvelope(await apiFetch<unknown>("/admin/adjustment-slips/"))));
@@ -62,11 +55,9 @@ export default function BatchManagementTab({ mode, staff, onUnauthorized, refres
     catch (err) { if (is401(err)) return onUnauthorized(); setError(errorText(err, "Thao tác thất bại.")); }
   };
 
-  const title = mode === "batches" ? "Quản lý đợt" : mode === "lots" ? "Lô nhập hàng" : "Phiếu điều chỉnh";
-  const Icon = mode === "batches" ? CalendarRange : mode === "lots" ? PackagePlus : Scale;
-  const hint = mode === "batches"
-    ? "Đợt đang mở là đợt hiện tại cho đơn online/đơn tay/nhập hàng. Chỉ chốt khi không còn đơn dở; chốt xong tự mở đợt mới, đợt cũ khóa không sửa được."
-    : mode === "lots"
+  const title = mode === "lots" ? "Lô nhập hàng" : "Phiếu điều chỉnh";
+  const Icon = mode === "lots" ? PackagePlus : Scale;
+  const hint = mode === "lots"
       ? "Quỹ nhập lô mới tách khỏi đợt bán, không cần mã NR. Thiếu quỹ thì phần ứng thêm chia đều 3 người; lời rút và vốn góp thêm hiện riêng."
       : "Sai sót/trả hàng của đợt đã chốt ghi phiếu vào đợt hiện tại: điều chỉnh quỹ, tồn kho hoặc trả hàng, kèm lý do bắt buộc.";
 
@@ -80,55 +71,17 @@ export default function BatchManagementTab({ mode, staff, onUnauthorized, refres
         {error && <Notice kind="error">{error}</Notice>}
         {msg && <Notice kind="success">{msg}</Notice>}
       </div>
-      {loading ? <div className="mt-5"><LoadingRow label="Đang tải…" /></div> : mode === "batches" ? (
-        <>
-          <p className="mt-5 text-sm">Đợt hiện tại: <strong className="text-orange-300">{current || "-"}</strong></p>
-          <div className={`${tableWrapCls} mt-4`}>
-            <table className="w-full min-w-[900px] text-left text-sm">
-              <thead><tr className="border-b border-emerald-400/15 text-xs tracking-widest text-orange-400 uppercase">
-                <th className={thCls}>Đợt</th><th className={`${thCls} text-center`}>Trạng thái</th>
-                <th className={`${thCls} text-right tabular-nums`}>Đơn</th>
-                <th className={`${thCls} text-right tabular-nums`}>Hoàn thành</th>
-                <th className={`${thCls} text-right tabular-nums`}>Đơn dở</th>
-                <th className={thCls}>Ngày chốt</th>
-                <th className={`${thCls} text-right tabular-nums`}>Dự kiến nhập lô mới</th>
-                <th className={`${thCls} text-center`}>Thao tác</th>
-              </tr></thead>
-              <tbody>{batches.map((b) => {
-                const code = textOf(b.code); const closed = b.status === "CLOSED";
-                return <tr key={code} className="border-b border-white/5 last:border-0">
-                  <td className={`${tdCls} font-bold text-emerald-50`}>{code}{b.is_current ? " (hiện tại)" : ""}</td>
-                  <td className={`${tdCls} text-center`}><span className={`rounded-full px-3 py-1 text-xs font-bold ${closed ? "bg-white/10 text-emerald-100/60" : "bg-orange-500 text-emerald-950"}`}>{closed ? "Đã chốt sổ" : "Đang mở"}</span></td>
-                  <td className={`${tdCls} text-right tabular-nums`}>{toNumber(b.orders_count).toLocaleString("vi-VN")}</td>
-                  <td className={`${tdCls} text-right tabular-nums`}>{toNumber(b.completed_orders_count).toLocaleString("vi-VN")}</td>
-                  <td className={`${tdCls} text-right tabular-nums font-bold ${toNumber(b.pending_orders_count) ? "text-amber-300" : "text-emerald-300"}`}>{toNumber(b.pending_orders_count).toLocaleString("vi-VN")}</td>
-                  <td className={`${tdCls} tabular-nums`}>{date(b.closed_at)}</td>
-                  <td className={`${tdCls} text-right tabular-nums`}>
-                    {closed ? formatVND(b.planned_restock_amount ?? 0) :
-                      <input aria-label={`Dự kiến nhập lô mới đợt ${code}`} inputMode="numeric" placeholder="VD: 7.000.000"
-                        value={planned[code] ?? ""} onChange={(e) => setPlanned({ ...planned, [code]: e.target.value })}
-                        className="h-10 w-40 rounded-xl border border-emerald-100/20 bg-[#06120b] px-3 text-right tabular-nums" />}
-                  </td>
-                  <td className={`${tdCls} text-center`}>
-                    {!closed && <button type="button" className={smallBtnCls} disabled={toNumber(b.pending_orders_count) > 0}
-                      title={toNumber(b.pending_orders_count) > 0 ? "Còn đơn dở, chưa chốt được" : "Chốt sổ đợt này"}
-                      onClick={() => void act(() => apiFetch(`/admin/batches/${code}/close/`, { method: "POST", body: JSON.stringify({ planned_restock_amount: parseAmount(planned[code] ?? "") || 0 }) }), `Đã chốt đợt ${code} và mở đợt mới.`)}>Chốt sổ</button>}
-                  </td>
-                </tr>;
-              })}</tbody>
-            </table>
-          </div>
-          <p className="mt-3 text-xs text-emerald-100/50">Nhập số tiền dự kiến nhập lô mới trước khi chốt để hệ thống tạo Lô nhập hàng và bảng nộp tiền từng người. Để 0 nếu chưa nhập lô mới.</p>
-        </>
-      ) : mode === "lots" ? (
+      {loading ? <div className="mt-5"><LoadingRow label="Đang tải…" /></div> : mode === "lots" ? (
         lots.length === 0 ? <div className="mt-5"><EmptyRow label="Chưa có lô nhập hàng. Chốt một đợt kèm số tiền dự kiến nhập để tạo lô." /></div> :
         <>
         <div className={`${tableWrapCls} mt-5`}><table className="w-full min-w-[900px] text-left text-sm">
           <thead><tr className="border-b border-emerald-400/15 text-xs tracking-widest text-orange-400 uppercase">
             <th className={thCls}>Lô nhập</th><th className={thCls}>Từ đợt</th><th className={`${thCls} text-center`}>Trạng thái</th>
             <th className={`${thCls} text-right tabular-nums`}>Dự kiến nhập</th><th className={`${thCls} text-right tabular-nums`}>Đã gom quỹ</th>
-            <th className={`${thCls} text-right tabular-nums`}>Còn thiếu</th><th className={`${thCls} text-right tabular-nums`}>Gom quỹ</th>
-            <th className={`${thCls} text-right`}>Thao tác</th></tr></thead>
+            <th className={`${thCls} text-right tabular-nums`}>Còn thiếu quỹ</th><th className={`${thCls} text-right tabular-nums`}>Gom quỹ</th>
+            <th className={`${thCls} text-right tabular-nums`}>Đã mua</th><th className={`${thCls} text-right tabular-nums`}>Còn lại</th>
+            <th className={`${thCls} text-right tabular-nums`}>Số phiếu</th>
+            <th className={`${thCls} text-center`}>Thao tác</th></tr></thead>
           <tbody>{lots.map((lot) => { const plannedAmt = toNumber(lot.planned_amount); const pct = plannedAmt ? Math.min(100, Math.round((toNumber(lot.paid_total) / plannedAmt) * 100)) : 0;
             return <tr key={textOf(lot.id)} className="border-b border-white/5 last:border-0">
               <td className={`${tdCls} font-bold text-emerald-50`}>{textOf(lot.code)}</td><td className={tdCls}>{textOf(lot.source_batch_code)}</td>
@@ -137,16 +90,21 @@ export default function BatchManagementTab({ mode, staff, onUnauthorized, refres
               <td className={`${tdCls} text-right tabular-nums whitespace-nowrap`}>{formatVND(lot.paid_total ?? 0)}</td>
               <td className={`${tdCls} text-right tabular-nums whitespace-nowrap`}>{formatVND(lot.shortfall ?? 0)}</td>
               <td className={`${tdCls} text-right tabular-nums`}>{pct}%</td>
-              <td className={`${tdCls} text-right`}><button type="button" className={smallBtnCls} onClick={() => setSelectedLot(textOf(lot.id))}>Chi tiết</button></td></tr>; })}</tbody>
+              <td className={`${tdCls} text-right tabular-nums whitespace-nowrap`}>{formatVND(lot.purchased_amount ?? lot.spent_total ?? 0)}</td>
+              <td className={`${tdCls} text-right tabular-nums whitespace-nowrap font-bold ${toNumber(lot.remaining_amount) < 0 ? "text-red-300" : "text-emerald-300"}`}>{formatVND(lot.remaining_amount ?? 0)}</td>
+              <td className={`${tdCls} text-right tabular-nums`}>{toNumber(lot.purchases_count).toLocaleString("vi-VN")}</td>
+              <td className={`${tdCls} text-center`}><button type="button" className={smallBtnCls} onClick={() => setSelectedLot(textOf(lot.id))}>Chi tiết</button></td></tr>; })}</tbody>
         </table></div>
         {lots.filter((lot) => textOf(lot.id) === selectedLot).map((lot) => {
           const plannedAmt = toNumber(lot.planned_amount); const paid = toNumber(lot.paid_total);
           const pct = plannedAmt ? Math.min(100, Math.round((paid / plannedAmt) * 100)) : 0;
           return <OpsModal key={textOf(lot.id)} title={`Lô ${textOf(lot.code)} · từ đợt ${textOf(lot.source_batch_code)}`} subtitle="Quỹ nhập lô mới · Bảng nộp tiền từng người" badge={<span className="rounded-full bg-orange-500 px-3 py-1 text-xs font-bold text-emerald-950">{textOf(lot.status)}</span>} onClose={() => setSelectedLot(null)} maxWidth="max-w-6xl">
             <div className="mt-4 grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-              {[["Dự kiến nhập", lot.planned_amount], ["Đã gom quỹ", lot.paid_total], ["Còn thiếu", lot.shortfall],
+              {[["Dự kiến nhập", lot.planned_amount], ["Đã gom quỹ", lot.paid_total], ["Còn thiếu quỹ", lot.shortfall],
                 ["Lời rút ra", lot.profit_withdrawal_total], ["Vốn góp thêm", lot.extra_capital_total],
-                ["Đã chi nhập hàng", lot.spent_total], ["Ứng thêm / người", lot.advance_per_person]].map(([label, v]) => (
+                ["Đã mua (các phiếu)", lot.purchased_amount ?? lot.spent_total],
+                ["Còn lại so với dự kiến", lot.remaining_amount],
+                ["Ứng thêm / người", lot.advance_per_person]].map(([label, v]) => (
                 <div key={String(label)} className="rounded-2xl border border-emerald-400/15 bg-black/25 p-4">
                   <p className="text-xs font-semibold tracking-widest text-orange-400 uppercase">{String(label)}</p>
                   <p className="mt-1 text-right text-xl font-black tabular-nums text-white">{formatVND(v ?? 0)}</p>
@@ -183,6 +141,34 @@ export default function BatchManagementTab({ mode, staff, onUnauthorized, refres
                 })}</tbody>
               </table>
             </div>
+            <h4 className="mt-6 text-base font-bold text-orange-50">
+              Phiếu nhập của lô này ({toNumber(lot.purchases_count).toLocaleString("vi-VN")} phiếu)
+            </h4>
+            {rows(lot.purchases).length === 0 ? (
+              <p className="mt-2 text-sm text-emerald-100/60">Chưa có phiếu nhập nào gắn lô này. Tạo ở menu Nhập hàng và chọn lô.</p>
+            ) : (
+              <div className={`${tableWrapCls} mt-3`}>
+                <table className="w-full min-w-[760px] text-left text-sm">
+                  <thead><tr className="border-b border-emerald-400/15 text-xs tracking-widest text-orange-400 uppercase">
+                    <th className={thCls}>Phiếu</th><th className={thCls}>Ngày nhập</th>
+                    <th className={thCls}>Nhà cung cấp</th><th className={thCls}>Kho</th>
+                    <th className={`${thCls} text-center`}>Trạng thái</th>
+                    <th className={`${thCls} text-right tabular-nums`}>Tổng phiếu</th>
+                  </tr></thead>
+                  <tbody>{rows(lot.purchases).map((p) => (
+                    <tr key={textOf(p.id)} className="border-b border-white/5 last:border-0">
+                      <td className={`${tdCls} font-semibold text-emerald-50`}>{textOf(p.purchase_no)}</td>
+                      <td className={`${tdCls} tabular-nums whitespace-nowrap`}>{date(p.purchase_date)}</td>
+                      <td className={tdCls}>{textOf(p.supplier_name)}</td>
+                      <td className={tdCls}>{textOf(p.warehouse_name)}</td>
+                      <td className={`${tdCls} text-center`}><span className="rounded-full bg-white/10 px-3 py-1 text-xs font-bold text-emerald-100/80">{textOf(p.status_code)}</span></td>
+                      <td className={`${tdCls} text-right tabular-nums whitespace-nowrap font-semibold text-orange-200`}>{formatVND(p.total_amount ?? 0)}</td>
+                    </tr>))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+            <p className="mt-2 text-xs text-emerald-100/50">Xem/sửa từng phiếu ở menu Nhập hàng, lọc theo lô {textOf(lot.code)}.</p>
             <div className="mt-4 flex flex-wrap justify-end gap-3">
               <button type="button" className={smallBtnCls} onClick={() => void act(
                 () => apiFetch(`/admin/restock-lots/${textOf(lot.id)}/advance/`, { method: "POST", body: "{}" }),

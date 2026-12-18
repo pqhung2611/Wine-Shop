@@ -50,13 +50,16 @@ export default function BatchSettlementTab({
   staff,
   onUnauthorized,
   refreshNonce,
+  embeddedBatchCode,
 }: {
   staff: StaffMember[];
   onUnauthorized: () => void;
   refreshNonce: number;
+  /** Inside "Đợt & Tính tiền" detail: fixed batch, no header/selector. */
+  embeddedBatchCode?: string;
 }) {
   const [batches, setBatches] = useState<{ code: string; count: number }[]>([]);
-  const [batchCode, setBatchCode] = useState("");
+  const [batchCode, setBatchCode] = useState(embeddedBatchCode ?? "");
   const [data, setData] = useState<Row | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -98,6 +101,11 @@ export default function BatchSettlementTab({
   );
 
   useEffect(() => {
+    if (embeddedBatchCode) {
+      let cancelled = false;
+      (async () => { if (!cancelled) await loadReport(embeddedBatchCode); })();
+      return () => { cancelled = true; };
+    }
     let cancelled = false;
     apiFetch<unknown>("/admin/orders/batches/?page_size=100")
       .then((res) => {
@@ -116,7 +124,7 @@ export default function BatchSettlementTab({
     return () => {
       cancelled = true;
     };
-  }, [onUnauthorized, refreshNonce, loadReport]);
+  }, [onUnauthorized, refreshNonce, loadReport, embeddedBatchCode]);
 
   const totals = asRow(data?.totals);
   const staffRows = asRows(data?.staff);
@@ -209,16 +217,26 @@ export default function BatchSettlementTab({
 
   return (
     <section>
-      <h2 className="flex items-center gap-2.5 text-2xl font-black tracking-tight text-white uppercase italic">
-        <Calculator className="size-6 text-orange-500" aria-hidden />
-        Tính tiền mỗi đợt
-      </h2>
-      <p className="mt-1 text-sm text-emerald-100/60">
-        Chọn đợt bán (batch) để xem doanh thu, tiền nhập, lợi nhuận, phần chia và số
-        tiền mỗi người đang giữ / cần quyết toán. Ghi chuyển quỹ về Money Bag ngay tại
-        đây.
-      </p>
+      {embeddedBatchCode ? (
+        <h3 className="flex items-center gap-2 text-lg font-bold text-orange-50">
+          <Calculator className="size-5 text-orange-500" aria-hidden />
+          Tính tiền đợt {embeddedBatchCode}
+        </h3>
+      ) : (
+        <>
+          <h2 className="flex items-center gap-2.5 text-2xl font-black tracking-tight text-white uppercase italic">
+            <Calculator className="size-6 text-orange-500" aria-hidden />
+            Tính tiền mỗi đợt
+          </h2>
+          <p className="mt-1 text-sm text-emerald-100/60">
+            Chọn đợt bán (batch) để xem doanh thu, tiền nhập, lợi nhuận, phần chia và số
+            tiền mỗi người đang giữ / cần quyết toán. Ghi chuyển quỹ về Money Bag ngay tại
+            đây.
+          </p>
+        </>
+      )}
 
+      {!embeddedBatchCode && (
       <div className={`${panelCls} mt-5`}>
         <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-[1fr_auto] xl:items-end">
           <label className={labelCls}>
@@ -257,6 +275,7 @@ export default function BatchSettlementTab({
           </button>
         </div>
       </div>
+      )}
 
       <div className="mt-4 space-y-3">
         {error && <Notice kind="error">{error}</Notice>}

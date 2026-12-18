@@ -180,7 +180,7 @@ function relativeTime(iso: string): string {
 
 const KNOWN_TABS: AdminTabId[] = [
   "overview", "orders", "inventory", "transfer", "purchase", "catalog",
-  "customers", "bundles", "masterdata", "recipes", "batch", "batches",
+  "customers", "bundles", "masterdata", "recipes", "batch_money",
   "lots", "adjustments", "sales", "audit",
 ];
 
@@ -201,8 +201,7 @@ function tabFromLink(link: string): AdminTabId | null {
     [/bundle|combo|gift/, "bundles"],
     [/lot|restock|fund/, "lots"],
     [/adjustment/, "adjustments"],
-    [/batch.*(manage|list)|batches/, "batches"],
-    [/batch|settlement/, "batch"],
+    [/batch|settlement/, "batch_money"],
     [/audit|log/, "audit"],
     [/catalog|product/, "catalog"],
   ];
@@ -348,7 +347,8 @@ export default function NotificationBell({
       restock_lots: "lots",
       lots: "lots",
       customers: "customers",
-      batches: "batches",
+      batches: "batch_money",
+      batch: "batch_money",
     };
     const tab = menuMap[item.targetMenu] ?? tabFromLink(item.link);
     setOpen(false);
